@@ -49,7 +49,7 @@ msgid "Cancel"
 msgstr "取消"
 
 msgid "Captive portal detected"
-msgstr ""
+msgstr "检测到强制门户"
 
 msgid "Change Control _Server"
 msgstr "更换控制服务器(_S)"
@@ -64,10 +64,10 @@ msgid "Control Server URL"
 msgstr "控制服务器链接"
 
 msgid "Copied FQDN to clipboard"
-msgstr "将 FQDN 复制到剪贴板"
+msgstr "已将 FQDN 复制到剪贴板"
 
 msgid "Copied address to clipboard"
-msgstr "将地址复制到剪贴板"
+msgstr "已将地址复制到剪贴板"
 
 msgid "Copied to clipboard"
 msgstr "已复制到剪贴板"
@@ -109,7 +109,7 @@ msgid "Enabled: %v"
 msgstr "已启用：%v"
 
 msgid "Error setting control URL: %v"
-msgstr "在设置控制链接时遇到错误： %v"
+msgstr "在设置控制链接时遇到错误：%v"
 
 msgid "Exit Nodes"
 msgstr "出口节点"
@@ -121,13 +121,13 @@ msgid "Failed to delete file"
 msgstr "删除文件失败"
 
 msgid "Failed to start login"
-msgstr "登录失败"
+msgstr "无法开始登录"
 
 msgid "Failed to toggle exit node"
 msgstr "切换出口节点失败"
 
 msgid "File saved. It will leave the incoming files the next time its account is active"
-msgstr "文件已保存。下次其账户在线时，它将处理待接收的文件"
+msgstr "文件已保存。下次其账号活跃时，它将从待接收文件中移除"
 
 msgid "Files"
 msgstr "文件"
@@ -136,7 +136,7 @@ msgid "General"
 msgstr "通用"
 
 msgid "Hide window on initial start"
-msgstr "在首次打开时隐藏窗口"
+msgstr "启动时隐藏窗口"
 
 msgid "IPv4"
 msgstr "IPv4"
@@ -148,7 +148,7 @@ msgid "If enabled, an icon will be added to the system tray"
 msgstr "如果开启，一个图标将会被加入到系统托盘中"
 
 msgid "If you delete this file, you will no longer be able to save it to your local machine."
-msgstr "如果你删除了这个文件，你将再也不能在把它下载到本机"
+msgstr "如果你删除了这个文件，你将再也不能把它保存到本机。"
 
 msgid "Last handshake"
 msgstr "上次握手"
@@ -271,16 +271,16 @@ msgid "Show"
 msgstr "显示"
 
 msgid "Show _Offline Peers"
-msgstr "显示离线节点(_O)"
+msgstr "显示离线对端(_O)"
 
 msgid "Some functionality may not work as expected. To resolve, run the following command in a terminal:"
-msgstr "有些功能可能不会按照期望工作。可以运行以下命令来解决。"
+msgstr "有些功能可能无法按预期工作。要解决此问题，请在终端中运行以下命令："
 
 msgid "Switch account"
 msgstr "切换账号"
 
 msgid "Switching accounts"
-msgstr "切换账号"
+msgstr "正在切换账号"
 
 msgid "Taildrop"
 msgstr "Taildrop"
@@ -364,7 +364,7 @@ msgid "_Open Browser"
 msgstr "打开浏览器(_O)"
 
 msgid "_Preferences"
-msgstr "偏好(_P)"
+msgstr "首选项(_P)"
 
 msgid "_Quit"
 msgstr "退出(_Q)"

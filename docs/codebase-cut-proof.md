@@ -1,6 +1,6 @@
 # Codebase cut proof
 
-This file records the master behavior pin and, after the cut, the same checks on the branch. Artifact trees live under `.agents/skills/verify-trayscale/artifacts/` and are gitignored. They can contain peer names and addresses. This file does not.
+This file records the master behavior pin and the same checks after the cut. Artifact trees live under `.agents/skills/verify-trayscale/artifacts/` and are gitignored. They can contain peer names and addresses. This file does not.
 
 ## How to rerun the size
 
@@ -53,3 +53,35 @@ These are INCONCLUSIVE. Code that only those paths reach stays.
 - Mullvad page opened from the exit node row.
 - Exit node row after the chosen node leaves the netmap.
 - Previous after Recommended, as its own preference change back to Previous followed by another toggle.
+
+## Size after
+
+On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14305`. That includes every tracked Go file. The size script and `.audit/codebase-cut.tsv` are not Go, so the primary count with them excluded is the same 14305. Master was 14416. The cut is 111 lines.
+
+`test_go_lines` went from 4964 to 4953. `prod_go_lines` went from 9452 to 9352. `ui_css_gschema_lines` stayed 703.
+
+Half of 14416 is 7208. The cut stops at 14305. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Four were deleted. The other five are how tests observe leaks, GObject identity, the gettext catalog, and the selected language. A second deadcode run that includes tests found one function, `Item`, which was deleted. The rest of the Go files are reachable from `cmd/trayscale` or assert a result a user can see. Paths listed as not driven were not deleted.
+
+## Build and tests after
+
+`go test ./...` exited 0. `go build ./...` exited 0. Logs are in `.agents/skills/verify-trayscale/artifacts/after/logs/`.
+
+## UI after
+
+The same entry points were driven on the cut build. Marker checks against the before trees found no missing end state and no unexpected label. Doctor again reported `frame 'Trayscale'`, `bus_name_owned` true, and `gsettings_backend` `memory`.
+
+| Check | Result | Tree |
+| --- | --- | --- |
+| Window title, sidebar sections, private profile, this machine page | PASS | `artifacts/after/main-window/connected.tree.txt` |
+| Show Offline Peers hide, then show | PASS | `artifacts/after/main-window/offline-hidden.tree.txt`, `offline-shown.tree.txt` |
+| Not Connected while logged in and stopped, including search | PASS | `artifacts/after/main-window/not-connected.tree.txt`, `artifacts/after/peer-search/offline.tree.txt` |
+| About, Preferences, peer search, four peer pages | PASS | `artifacts/after/about/`, `preferences/`, `peer-search/`, `peer-page/` |
+| File and directory send | PASS | `artifacts/after/peer-page/send-result.txt` |
+| Previous menu toggle and Recommended automatic selection | PASS | `artifacts/after/exit-node/after-menu-on.prefs.txt`, `recommended-on.prefs.txt` |
+| Exit node row shows the node in use and an image | PASS | `artifacts/after/exit-node/row-in-use.tree.txt` |
+| Pointer click on that row opens the peer page | not reproduced | `artifacts/after/exit-node/peer.tree.txt` |
+| Tray Switch account, with and without `--tray` | unreachable, same as before | `artifacts/after/tray-account/` |
+
+The row click is the one end state that did not repeat. Several pointer clicks, including the same window coordinates that opened the page on master, left the this-machine page up. `internal/ui/selfpage.go`, which handles that click, is unchanged from master. The row's subtitle and image matched. This is recorded as not reproduced, not as a product change.
+
+The five inconclusive checks from the master pin were not driven on the cut either.

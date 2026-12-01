@@ -1,0 +1,3 @@
+ts	phase	decision	why	evidence	result
+2026-12-01T19:36:19Z	frame	Counted tracked Go lines on master before any deletion	Physical lines are the primary number so a comment-only edit cannot hide. Noise floor is 50 lines. wc -l does not vary between runs.	scripts/codebase-size.sh master at dca5c6c reports primary_go_lines 14416, same as git ls-files '*.go' | xargs wc -l	14416
+2026-12-01T19:36:19Z	harness	Pinned master with go test, go build, and the verify-trayscale feature list	The cut has to match this behavior. The cursor-team-kit deslop skill is not installed, so diffs are checked with unslop instead.	docs/codebase-cut-proof.md and .agents/skills/verify-trayscale/artifacts/before/	tests green, UI mostly PASS, five checks INCONCLUSIVE

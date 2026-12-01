@@ -4,11 +4,9 @@ import (
 	"time"
 
 	"cmp"
-	"context"
 	_ "embed"
 	"fmt"
 	"iter"
-	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -384,32 +382,7 @@ func (page *MullvadPage) getExitNodeRow(peer tailcfg.NodeView) *mullvadExitNodeR
 	sw := rowSwitch(row)
 	sw.SetMarginTop(12)
 	sw.SetMarginBottom(12)
-	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
-		if s == sw.GetState() {
-			return false
-		}
-
-		if s {
-			err := tsutil.AdvertiseExitNode(context.TODO(), false)
-			if err != nil {
-				slog.Error("disable exit node advertisement", "err", err)
-				// Continue anyways.
-			}
-		}
-
-		var err error
-		if s {
-			err = tsutil.ExitNode(context.TODO(), peer.StableID())
-		} else {
-			err = tsutil.DisableExitNode(context.TODO())
-		}
-		if err != nil {
-			slog.Error("set exit node", "err", err)
-			sw.SetActive(!s)
-			return true
-		}
-		return true
-	})
+	connectUseAsExitNode(sw, func() tailcfg.StableNodeID { return peer.StableID() })
 
 	locRow := page.getLocationRow(info.Location())
 	node := &mullvadExitNodeRow{

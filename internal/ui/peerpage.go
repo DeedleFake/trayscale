@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	_ "embed"
 	"log/slog"
 	"net/netip"
@@ -149,32 +148,7 @@ func (page *PeerPage) init(a *App, status *tsutil.IPNStatus, peer tailcfg.NodeVi
 	setPlaceholder(page.AdvertisedRoutesList, locale.Get("No advertised routes."))
 
 	sw := rowSwitch(page.ExitNodeRow)
-	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
-		if s == sw.GetState() {
-			return false
-		}
-
-		if s {
-			err := tsutil.AdvertiseExitNode(context.TODO(), false)
-			if err != nil {
-				slog.Error("disable exit node advertisement", "err", err)
-				// Continue anyways.
-			}
-		}
-
-		var err error
-		if s {
-			err = tsutil.ExitNode(context.TODO(), page.peer.StableID())
-		} else {
-			err = tsutil.DisableExitNode(context.TODO())
-		}
-		if err != nil {
-			slog.Error("set exit node", "err", err)
-			sw.SetActive(!s)
-			return true
-		}
-		return true
-	})
+	connectUseAsExitNode(sw, func() tailcfg.StableNodeID { return page.peer.StableID() })
 }
 
 func (page *PeerPage) Actions() *gio.SimpleActionGroup {

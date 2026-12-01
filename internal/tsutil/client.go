@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -352,30 +351,11 @@ func PushFile(ctx context.Context, target tailcfg.StableNodeID, size int64, name
 	return localClient.PushFile(ctx, target, size, name, r)
 }
 
-func getWaitingFile(ctx context.Context, name string) (io.ReadCloser, int64, error) {
-	return localClient.GetWaitingFile(ctx, name)
-}
-
-func deleteWaitingFile(ctx context.Context, name string) error {
-	return localClient.DeleteWaitingFile(ctx, name)
-}
-
 // isNoTaildrop reports whether err says that tailscaled has nowhere to
 // keep received files, as when it's logged out. The LocalAPI sends
 // errors as text, so errors.Is can't tell.
 func isNoTaildrop(err error) bool {
 	return err != nil && strings.Contains(err.Error(), taildrop.ErrNoTaildrop.Error())
-}
-
-// waitingFiles returns the files waiting to be saved. If none are and
-// wait is at least a second, tailscaled answers once one is, or after
-// wait, rounded down to seconds.
-func waitingFiles(ctx context.Context, wait time.Duration) ([]apitype.WaitingFile, error) {
-	return localClient.AwaitWaitingFiles(ctx, wait)
-}
-
-func FileTargets(ctx context.Context) ([]apitype.FileTarget, error) {
-	return localClient.FileTargets(ctx)
 }
 
 // currentProfile returns the ID of the current login profile. It asks
@@ -400,14 +380,6 @@ func currentProfile(ctx context.Context) (ipn.ProfileID, error) {
 		return "", fmt.Errorf("get current profile: %w", err)
 	}
 	return profile.ID, nil
-}
-
-func getProfileStatus(ctx context.Context) (ipn.LoginProfile, []ipn.LoginProfile, error) {
-	return localClient.ProfileStatus(ctx)
-}
-
-func switchProfile(ctx context.Context, id ipn.ProfileID) error {
-	return localClient.SwitchProfile(ctx, id)
 }
 
 func StartLogin(ctx context.Context) error {

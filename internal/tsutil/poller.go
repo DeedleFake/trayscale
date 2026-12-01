@@ -117,7 +117,7 @@ func (s *IPNStatus) refreshFileTargets(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	targets, err := FileTargets(ctx)
+	targets, err := localClient.FileTargets(ctx)
 	if err != nil {
 		slog.Error("failed to get file targets", "err", err)
 		return

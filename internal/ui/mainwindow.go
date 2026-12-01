@@ -528,7 +528,7 @@ func sidebarLayout(pageNames iter.Seq[string], status *tsutil.IPNStatus, showOff
 			exits = append(exits, name)
 			continue
 		}
-		if !peerIsOnline(peer) {
+		if !peer.Valid() || !peer.Online().Get() {
 			if showOffline {
 				offline = append(offline, name)
 			}

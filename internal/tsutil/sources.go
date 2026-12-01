@@ -40,7 +40,7 @@ func (p *Profiles) init() {
 func (p *Profiles) Run(ctx context.Context) error {
 	p.init()
 	return fetchLoop(ctx, p.Bus, profilesTriggers, p.refresh, "get profile status", func(ctx context.Context) error {
-		profile, profiles, err := getProfileStatus(ctx)
+		profile, profiles, err := localClient.ProfileStatus(ctx)
 		if err != nil {
 			return err
 		}
@@ -60,7 +60,7 @@ func (p *Profiles) Refresh() {
 // the list was stale.
 func (p *Profiles) Switch(ctx context.Context, id ipn.ProfileID) error {
 	defer p.Refresh()
-	return switchProfile(ctx, id)
+	return localClient.SwitchProfile(ctx, id)
 }
 
 func kick(c chan<- struct{}) {

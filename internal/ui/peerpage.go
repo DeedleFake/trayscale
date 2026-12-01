@@ -257,10 +257,6 @@ func peerIsExitNodeOption(peer tailcfg.NodeView) bool {
 	return peer.Valid() && tsaddr.ContainsExitRoutes(peer.AllowedIPs())
 }
 
-func peerIsOnline(peer tailcfg.NodeView) bool {
-	return peer.Valid() && peer.Online().Get()
-}
-
 // Peer icon names in order of preference: the name Adwaita uses, then
 // Breeze's if Adwaita's is missing there, then one that nearly every
 // theme has.

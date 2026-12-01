@@ -94,7 +94,7 @@ func (f *Files) Open(ctx context.Context, profile ipn.ProfileID, name string) (i
 	if err := checkProfile(ctx, profile); err != nil {
 		return nil, 0, err
 	}
-	r, size, err := getWaitingFile(ctx, name)
+	r, size, err := localClient.GetWaitingFile(ctx, name)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -118,7 +118,7 @@ func (f *Files) Delete(ctx context.Context, profile ipn.ProfileID, name string) 
 	if err := checkProfile(ctx, profile); err != nil {
 		return err
 	}
-	return deleteWaitingFile(ctx, name)
+	return localClient.DeleteWaitingFile(ctx, name)
 }
 
 // Run checks the list until ctx is done and returns ctx's error.
@@ -281,7 +281,9 @@ func profileWaitingFiles(ctx context.Context, wait time.Duration) (ipn.ProfileID
 	if err != nil {
 		return "", nil, err
 	}
-	files, err := waitingFiles(ctx, wait)
+	// If none are waiting and wait is at least a second, tailscaled
+	// answers once one is, or after wait, rounded down to seconds.
+	files, err := localClient.AwaitWaitingFiles(ctx, wait)
 	if err != nil {
 		return "", nil, err
 	}

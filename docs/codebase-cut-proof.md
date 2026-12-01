@@ -60,7 +60,7 @@ On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14199`. 
 
 `test_go_lines` went from 4964 to 4889. `prod_go_lines` went from 9452 to 9310. `ui_css_gschema_lines` stayed 703.
 
-Half of 14416 is 7208. The cut stops at 14199. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Deleted: `autosave.Path`, `gobj.Item`, `listmodels.StringsForward`, and `locale.GetN`. Kept, because tests use them to observe a result the app still produces: `gobj.Lookup`, `Class.live`, `gutil.FreeCallbackSlots`, `locale.dGettext`, and `locale.Language`. A second deadcode run that includes tests found only `Item`, which was deleted. One-caller forwards were inlined, and three benchmarks that `go test` does not run were removed. `go fix -diff ./...` is empty. The next one-caller function not inlined is `pinAutoExitNode`. Folding it into `DisableExitNode` would make that function hold the pin rules and the off call together, so the reader has more to trace. Deleting `internal/ui/mullvadpage.go` would remove the Mullvad page. Paths listed as not driven were not deleted.
+Half of 14416 is 7208. The cut stops at 14199. A duplication pass measured tracked Go before any further edit. The largest exact copies are the GTK test init (20 lines, two packages), the leak-test slot loops (10 lines), two sidebar expectations (10 lines), and the exit-node id write (8 lines). Near duplicates are `pinAutoExitNode` with `keepPreviousExitNode` (14 shared lines) and the two stream `Close` methods. No copy is long enough that a new helper with two callers drops more than 50 lines. Merging the exit-node functions would change an unresolved automatic node. Merging the stream closes would change a second `Close`. Merging the sidebar expectations would show or hide offline peers. The three removed benchmarks are not the only checks of those results. `TestListSet` covers list updates, `TestMullvadPageLeaks` and `TestCallbackSlotsScale` cover Mullvad pages, and the UI tests drive connected handlers. `go fix -diff ./...` is empty.
 
 ## Build and tests after
 
@@ -84,6 +84,8 @@ The same entry points were driven on the cut build. Marker checks against the be
 | Pointer click on that row opens the peer page | PASS after the operator alert is closed | same click on master and on the cut |
 | Tray Switch account, with and without `--tray` | unreachable, same as before | `artifacts/after/tray-account/` |
 
-The row click was run again on master (`dca5c6c`) and on the cut. With the alert `User is not Tailscale Operator` up, the click leaves the this-machine page in place on both. After that alert's Close button, the same click opens the peer page on both, with the use-as-exit-node switch checked. The first miss was that alert covering the row. `internal/ui/selfpage.go` is unchanged. Later commits do not touch it.
+The row click was run again on master (`dca5c6c`) and on the cut. With the alert `User is not Tailscale Operator` up, the click leaves the this-machine page in place on both. After that alert's Close button, the same click opens the peer page on both, with the use-as-exit-node switch checked. The first miss was that alert covering the row. `internal/ui/selfpage.go` is unchanged.
+
+The feature list was driven again on this head. Trees are under `artifacts/dup-head/`. Markers matched, including the exit-node row opening the peer page after the operator alert was closed, file and directory send, Not Connected, and the tray find failing with and without `--tray`. Previous menu toggle left automatic selection unset. Recommended set it to `any`.
 
 The five inconclusive checks from the master pin were not driven on the cut either.

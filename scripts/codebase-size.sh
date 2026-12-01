@@ -11,8 +11,7 @@
 #   test_go_lines              tracked *_test.go lines
 #   ui_css_gschema_lines       tracked *.ui, *.css, and the app gschema
 #   tracked_text_lines_ex_gosum  tracked text files except go.sum
-#   tracked_text_lines_ex_tooling  that count without this script or
-#                              .audit/codebase-cut.tsv
+#   tracked_text_lines_ex_tooling  that count without this script
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -28,7 +27,6 @@ root, tree = sys.argv[1], sys.argv[2]
 GSCHEMA = "dev.deedles.Trayscale.gschema.xml"
 TOOLING = {
     "scripts/codebase-size.sh",
-    ".audit/codebase-cut.tsv",
 }
 
 def git(*args: str) -> bytes:

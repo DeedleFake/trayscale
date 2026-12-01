@@ -56,7 +56,7 @@ These are INCONCLUSIVE. Code that only those paths reach stays.
 
 ## Size after
 
-On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14199`. That includes every tracked Go file. The size script and `.audit/codebase-cut.tsv` are not Go, so the primary count with them excluded is the same 14199. Master was 14416. The cut is 217 lines.
+On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14199`. That includes every tracked Go file. The size script is not Go, so the primary count with it excluded is the same 14199. Master was 14416. The cut is 217 lines.
 
 `test_go_lines` went from 4964 to 4889. `prod_go_lines` went from 9452 to 9310. `ui_css_gschema_lines` stayed 703.
 

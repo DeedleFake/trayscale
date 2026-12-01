@@ -56,11 +56,11 @@ These are INCONCLUSIVE. Code that only those paths reach stays.
 
 ## Size after
 
-On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14305`. That includes every tracked Go file. The size script and `.audit/codebase-cut.tsv` are not Go, so the primary count with them excluded is the same 14305. Master was 14416. The cut is 111 lines.
+On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14199`. That includes every tracked Go file. The size script and `.audit/codebase-cut.tsv` are not Go, so the primary count with them excluded is the same 14199. Master was 14416. The cut is 217 lines.
 
-`test_go_lines` went from 4964 to 4953. `prod_go_lines` went from 9452 to 9352. `ui_css_gschema_lines` stayed 703.
+`test_go_lines` went from 4964 to 4889. `prod_go_lines` went from 9452 to 9310. `ui_css_gschema_lines` stayed 703.
 
-Half of 14416 is 7208. The cut stops at 14305. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Deleted: `autosave.Path`, `gobj.Item`, `listmodels.StringsForward`, and `locale.GetN`. Kept, because tests use them to observe a result the app still produces: `gobj.Lookup`, `Class.live`, `gutil.FreeCallbackSlots`, `locale.dGettext`, and `locale.Language`. A second deadcode run that includes tests found only `Item`, which was deleted. The rest of the Go files are reachable from `cmd/trayscale` or assert a result a user can see. Paths listed as not driven were not deleted.
+Half of 14416 is 7208. The cut stops at 14199. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Deleted: `autosave.Path`, `gobj.Item`, `listmodels.StringsForward`, and `locale.GetN`. Kept, because tests use them to observe a result the app still produces: `gobj.Lookup`, `Class.live`, `gutil.FreeCallbackSlots`, `locale.dGettext`, and `locale.Language`. A second deadcode run that includes tests found only `Item`, which was deleted. One-caller forwards were inlined, and three benchmarks that `go test` does not run were removed. `go fix -diff ./...` is empty. The next one-caller function not inlined is `pinAutoExitNode`. Folding it into `DisableExitNode` would make that function hold the pin rules and the off call together, so the reader has more to trace. Deleting `internal/ui/mullvadpage.go` would remove the Mullvad page. Paths listed as not driven were not deleted.
 
 ## Build and tests after
 
@@ -81,9 +81,9 @@ The same entry points were driven on the cut build. Marker checks against the be
 | File and directory send | PASS | `artifacts/after/peer-page/send-result.txt` |
 | Previous menu toggle and Recommended automatic selection | PASS | `artifacts/after/exit-node/after-menu-on.prefs.txt`, `recommended-on.prefs.txt` |
 | Exit node row shows the node in use and an image | PASS | `artifacts/after/exit-node/row-in-use.tree.txt` |
-| Pointer click on that row opens the peer page | not reproduced | `artifacts/after/exit-node/peer.tree.txt` |
+| Pointer click on that row opens the peer page | PASS after the operator alert is closed | same click on master and on the cut |
 | Tray Switch account, with and without `--tray` | unreachable, same as before | `artifacts/after/tray-account/` |
 
-The row click is the one end state that did not repeat. Several pointer clicks, including the same window coordinates that opened the page on master, left the this-machine page up. `internal/ui/selfpage.go`, which handles that click, is unchanged from master. The row's subtitle and image matched. This is recorded as not reproduced, not as a product change.
+The row click was run again on master (`dca5c6c`) and on the cut. With the alert `User is not Tailscale Operator` up, the click leaves the this-machine page in place on both. After that alert's Close button, the same click opens the peer page on both, with the use-as-exit-node switch checked. The first miss was that alert covering the row. `internal/ui/selfpage.go` is unchanged. Later commits do not touch it.
 
 The five inconclusive checks from the master pin were not driven on the cut either.

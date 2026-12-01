@@ -47,6 +47,14 @@ func Prefs(ctx context.Context) (*ipn.Prefs, error) {
 	return localClient.GetPrefs(ctx)
 }
 
+func editPrefs(ctx context.Context, prefs *ipn.MaskedPrefs) error {
+	_, err := localClient.EditPrefs(ctx, prefs)
+	if err != nil {
+		return fmt.Errorf("edit prefs: %w", err)
+	}
+	return nil
+}
+
 // Start connects the local peer to the Tailscale network.
 func Start(ctx context.Context) error {
 	return cli.RunWithContext(ctx, []string{"up"})
@@ -65,32 +73,22 @@ func ExitNode(ctx context.Context, peer tailcfg.StableNodeID) error {
 	if peer == "" {
 		var prefs ipn.Prefs
 		prefs.ClearExitNode()
-		_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+		return editPrefs(ctx, &ipn.MaskedPrefs{
 			Prefs:           prefs,
 			ExitNodeIDSet:   true,
 			ExitNodeIPSet:   true,
 			AutoExitNodeSet: true,
 		})
-		if err != nil {
-			return fmt.Errorf("edit prefs: %w", err)
-		}
-		return nil
 	}
 
-	prefs := ipn.Prefs{
-		ExitNodeID: peer,
-	}
-	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:           prefs,
+	return editPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs: ipn.Prefs{
+			ExitNodeID: peer,
+		},
 		ExitNodeIDSet:   true,
 		ExitNodeIPSet:   true,
 		AutoExitNodeSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 // ExitNodeSelection is how an exit node is chosen when exit node use
@@ -180,27 +178,19 @@ func pinAutoExitNode(ctx context.Context) error {
 		return nil
 	}
 
-	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+	return editPrefs(ctx, &ipn.MaskedPrefs{
 		ExitNodeID:      id,
 		AutoExitNodeSet: true,
 		ExitNodeIDSet:   true,
 		ExitNodeIPSet:   true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-	return nil
 }
 
 func useAutoExitNode(ctx context.Context) error {
-	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+	return editPrefs(ctx, &ipn.MaskedPrefs{
 		AutoExitNode:    ipn.AnyExitNode,
 		AutoExitNodeSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-	return nil
 }
 
 // errNoRecommendedExitNode is returned when Tailscale has no exit node
@@ -252,16 +242,12 @@ func keepPreviousExitNode(ctx context.Context) error {
 		}
 	}
 
-	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+	return editPrefs(ctx, &ipn.MaskedPrefs{
 		ExitNodeID:      id,
 		AutoExitNodeSet: true,
 		ExitNodeIDSet:   true,
 		ExitNodeIPSet:   true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-	return nil
 }
 
 // AdvertiseExitNode enables and disables exit node advertisement for
@@ -273,15 +259,10 @@ func AdvertiseExitNode(ctx context.Context, enable bool) error {
 	}
 	prefs.SetAdvertiseExitNode(enable)
 
-	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+	return editPrefs(ctx, &ipn.MaskedPrefs{
 		Prefs:              *prefs,
 		AdvertiseRoutesSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 func AdvertiseRoutes(ctx context.Context, routes []netip.Prefix) error {
@@ -293,70 +274,44 @@ func AdvertiseRoutes(ctx context.Context, routes []netip.Prefix) error {
 	prefs.AdvertiseRoutes = routes
 	prefs.SetAdvertiseExitNode(exit)
 
-	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+	return editPrefs(ctx, &ipn.MaskedPrefs{
 		Prefs:              *prefs,
 		AdvertiseRoutesSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 // AllowLANAccess enables and disables the ability for the current
 // node to get access to the regular LAN that it is connected to while
 // an exit node is in use.
 func AllowLANAccess(ctx context.Context, allow bool) error {
-	prefs := ipn.Prefs{
-		ExitNodeAllowLANAccess: allow,
-	}
-
-	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:                     prefs,
+	return editPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs: ipn.Prefs{
+			ExitNodeAllowLANAccess: allow,
+		},
 		ExitNodeAllowLANAccessSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 // AcceptRoutes sets whether or not all shared subnet routes from
 // other nodes should be used by the local node.
 func AcceptRoutes(ctx context.Context, accept bool) error {
-	prefs := ipn.Prefs{
-		RouteAll: accept,
-	}
-
-	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:       prefs,
+	return editPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs: ipn.Prefs{
+			RouteAll: accept,
+		},
 		RouteAllSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 // AcceptDNS sets whether or not the Tailscale DNS config should be
 // used.
 func AcceptDNS(ctx context.Context, accept bool) error {
-	prefs := ipn.Prefs{
-		CorpDNS: accept,
-	}
-
-	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:      prefs,
+	return editPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs: ipn.Prefs{
+			CorpDNS: accept,
+		},
 		CorpDNSSet: true,
 	})
-	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
-	}
-
-	return nil
 }
 
 // SetControlURL changes the URL of the control plane server used by

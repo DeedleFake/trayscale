@@ -86,8 +86,12 @@ flag SuggestRejectsEmpty "$(all \
   "$(anchor $CLIENT 'func useSuggestedExitNode\('"$FUNC_BODY"'id, err := suggestExitNode\(ctx\)')" \
   "$(anchor $CLIENT 'func keepPreviousExitNode\('"$FUNC_BODY"'id, err = suggestExitNode\(ctx\)')")"
 flag KeepUndoesFailedPin "$(anchor $CLIENT 'func keepPreviousExitNode\('"$FUNC_BODY"'id, err = suggestExitNode\(ctx\)\s*if err != nil \{(?:\s*\/\/[^\n]*)*\s*return errors\.Join\(err, localClient\.SetUseExitNode\(ctx, false\)\)')"
-flag PeerPageOffKeepsPrior "$(anchor internal/ui/peerpage.go 'err = tsutil\.ExitNode\(context\.TODO\(\), page\.peer\.StableID\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
-flag MullvadPageOffKeepsPrior "$(anchor internal/ui/mullvadpage.go 'err = tsutil\.ExitNode\(context\.TODO\(\), peer\.StableID\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
+flag PeerPageOffKeepsPrior "$(all \
+  "$(anchor internal/ui/widgets.go 'err = tsutil\.ExitNode\(context\.TODO\(\), id\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')" \
+  "$(anchor internal/ui/peerpage.go 'connectUseAsExitNode\(sw, func\(\) tailcfg\.StableNodeID \{ return page\.peer\.StableID\(\) \}\)')")"
+flag MullvadPageOffKeepsPrior "$(all \
+  "$(anchor internal/ui/widgets.go 'err = tsutil\.ExitNode\(context\.TODO\(\), id\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')" \
+  "$(anchor internal/ui/mullvadpage.go 'connectUseAsExitNode\(sw, func\(\) tailcfg\.StableNodeID \{ return peer\.StableID\(\) \}\)')")"
 flag AdvertiseKeepsPrior "$(anchor internal/ui/selfpage.go 'connectSwitch\(page\.AdvertiseExitNodeRow, "advertise exit node", func\(s bool\) error \{\s*if s \{\s*err := tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
 
 echo "code facts (model constants):"

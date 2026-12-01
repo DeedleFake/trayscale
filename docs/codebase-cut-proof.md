@@ -66,6 +66,8 @@ Half of 14416 is 7208. The cut stops at 14305. `golang.org/x/tools/cmd/deadcode`
 
 `go test ./...` exited 0. `go build ./...` exited 0. Logs are in `.agents/skills/verify-trayscale/artifacts/after/logs/`.
 
+The exit node selection model check passes after its code-fact regexes follow `connectUseAsExitNode`. The known finding `PreviousIsLastUsed` with `OffWhileWaiting` is still present. The check warns that the model describes tailscale.com v1.104.4 while `go.mod` requires v1.106.0. This cut does not edit `go.mod`.
+
 ## UI after
 
 The same entry points were driven on the cut build. Marker checks against the before trees found no missing end state and no unexpected label. Doctor again reported `frame 'Trayscale'`, `bus_name_owned` true, and `gsettings_backend` `memory`.

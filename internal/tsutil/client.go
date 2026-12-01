@@ -82,9 +82,7 @@ func ExitNode(ctx context.Context, peer tailcfg.StableNodeID) error {
 	}
 
 	return editPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs: ipn.Prefs{
-			ExitNodeID: peer,
-		},
+		ExitNodeID:      peer,
 		ExitNodeIDSet:   true,
 		ExitNodeIPSet:   true,
 		AutoExitNodeSet: true,
@@ -285,9 +283,7 @@ func AdvertiseRoutes(ctx context.Context, routes []netip.Prefix) error {
 // an exit node is in use.
 func AllowLANAccess(ctx context.Context, allow bool) error {
 	return editPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs: ipn.Prefs{
-			ExitNodeAllowLANAccess: allow,
-		},
+		ExitNodeAllowLANAccess:    allow,
 		ExitNodeAllowLANAccessSet: true,
 	})
 }
@@ -296,9 +292,7 @@ func AllowLANAccess(ctx context.Context, allow bool) error {
 // other nodes should be used by the local node.
 func AcceptRoutes(ctx context.Context, accept bool) error {
 	return editPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs: ipn.Prefs{
-			RouteAll: accept,
-		},
+		RouteAll:    accept,
 		RouteAllSet: true,
 	})
 }
@@ -307,9 +301,7 @@ func AcceptRoutes(ctx context.Context, accept bool) error {
 // used.
 func AcceptDNS(ctx context.Context, accept bool) error {
 	return editPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs: ipn.Prefs{
-			CorpDNS: accept,
-		},
+		CorpDNS:    accept,
 		CorpDNSSet: true,
 	})
 }

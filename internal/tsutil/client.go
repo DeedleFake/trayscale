@@ -122,7 +122,10 @@ func (sel ExitNodeSelection) String() string {
 // sel determines which exit node is used.
 func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection) error {
 	if use && sel == SelectRecommendedExitNode {
-		err := useAutoExitNode(ctx)
+		err := editPrefs(ctx, &ipn.MaskedPrefs{
+			AutoExitNode:    ipn.AnyExitNode,
+			AutoExitNodeSet: true,
+		})
 		if err == nil {
 			return nil
 		}
@@ -180,13 +183,6 @@ func pinAutoExitNode(ctx context.Context) error {
 		AutoExitNodeSet: true,
 		ExitNodeIDSet:   true,
 		ExitNodeIPSet:   true,
-	})
-}
-
-func useAutoExitNode(ctx context.Context) error {
-	return editPrefs(ctx, &ipn.MaskedPrefs{
-		AutoExitNode:    ipn.AnyExitNode,
-		AutoExitNodeSet: true,
 	})
 }
 

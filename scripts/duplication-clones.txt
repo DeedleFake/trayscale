@@ -1,0 +1,11 @@
+exact clones, comments removed:
+20 lines x2 internal/gobj/gobj_test.go:14-36 and internal/ui/gtk_test.go:11-39
+10 lines x2 internal/ui/leak_test.go:66-75 and internal/ui/leak_test.go:109-118
+10 lines x2 internal/ui/sidebar_test.go:58-67 and internal/ui/sidebar_test.go:76-85
+9 lines x2 internal/ui/mainwindow.go:10-19 and internal/ui/selfpage.go:10-19
+8 lines x2 internal/tsutil/client.go:179-187 and internal/tsutil/client.go:236-244
+8 lines x2 internal/ui/hold_window_test.go:20-27 and internal/ui/hold_window_test.go:57-64
+near duplicates:
+pinAutoExitNode internal/tsutil/client.go:167 and keepPreviousExitNode internal/tsutil/client.go:218 share 14 lines
+TestDisconnectClearsEngine internal/ui/hold_window_test.go:82 and TestOfflineIgnoresEngine internal/ui/hold_window_test.go:108 share 11 lines
+StreamReader.Close internal/giofs/stream.go:73 and StreamWriter.Close internal/giofs/stream.go:113 share the close and unref

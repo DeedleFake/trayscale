@@ -58,12 +58,6 @@ func setItem(p uintptr, v any) {
 	items.Unlock()
 }
 
-// Item returns the value carried by an item of a List's model, or of a
-// model wrapping it.
-func Item[T any](obj gobject.Ptr) T {
-	return itemAt[T](obj.GoPointer())
-}
-
 func itemAt[T any](p uintptr) T {
 	items.Lock()
 	defer items.Unlock()

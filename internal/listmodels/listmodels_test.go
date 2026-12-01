@@ -52,8 +52,8 @@ func TestUpdateStrings(t *testing.T) {
 			listmodels.UpdateStrings(m, once(t, tt.s...))
 
 			got := make([]string, 0, m.GetNItems())
-			for _, v := range listmodels.StringsForward(m) {
-				got = append(got, v)
+			for i := range m.GetNItems() {
+				got = append(got, m.GetString(i))
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("UpdateStrings(%v, %v) = %v, want %v", tt.in, tt.s, got, tt.want)

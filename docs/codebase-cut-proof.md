@@ -60,7 +60,7 @@ On the branch tip, `scripts/codebase-size.sh` reports `primary_go_lines 14305`. 
 
 `test_go_lines` went from 4964 to 4953. `prod_go_lines` went from 9452 to 9352. `ui_css_gschema_lines` stayed 703.
 
-Half of 14416 is 7208. The cut stops at 14305. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Four were deleted. The other five are how tests observe leaks, GObject identity, the gettext catalog, and the selected language. A second deadcode run that includes tests found one function, `Item`, which was deleted. The rest of the Go files are reachable from `cmd/trayscale` or assert a result a user can see. Paths listed as not driven were not deleted.
+Half of 14416 is 7208. The cut stops at 14305. `golang.org/x/tools/cmd/deadcode` on the program, before the deletions, listed nine unreachable functions. Deleted: `autosave.Path`, `gobj.Item`, `listmodels.StringsForward`, and `locale.GetN`. Kept, because tests use them to observe a result the app still produces: `gobj.Lookup`, `Class.live`, `gutil.FreeCallbackSlots`, `locale.dGettext`, and `locale.Language`. A second deadcode run that includes tests found only `Item`, which was deleted. The rest of the Go files are reachable from `cmd/trayscale` or assert a result a user can see. Paths listed as not driven were not deleted.
 
 ## Build and tests after
 

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
@@ -11,6 +12,7 @@ import (
 	"codeberg.org/puregotk/puregotk/v4/gtk"
 	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/locale"
+	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/tailcfg"
 )
 
@@ -33,6 +35,39 @@ func rowSwitch(row *adw.SwitchRow) *gtk.Switch {
 	w := row.GetActivatableWidget()
 	w.Unref() // The row keeps it alive.
 	return gutil.MustCast[gtk.Switch](w, gtk.SwitchGLibType())
+}
+
+// connectUseAsExitNode makes sw select id as the exit node when it
+// turns on, and turn exit node use off when it turns off. Turning it
+// on also stops advertising this machine as an exit node. id is read
+// when the switch changes.
+func connectUseAsExitNode(sw *gtk.Switch, id func() tailcfg.StableNodeID) {
+	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
+		if s == sw.GetState() {
+			return false
+		}
+
+		if s {
+			err := tsutil.AdvertiseExitNode(context.TODO(), false)
+			if err != nil {
+				slog.Error("disable exit node advertisement", "err", err)
+				// Continue anyways.
+			}
+		}
+
+		var err error
+		if s {
+			err = tsutil.ExitNode(context.TODO(), id())
+		} else {
+			err = tsutil.DisableExitNode(context.TODO())
+		}
+		if err != nil {
+			slog.Error("set exit node", "err", err)
+			sw.SetActive(!s)
+			return true
+		}
+		return true
+	})
 }
 
 // setSwitch sets both the state and the active property of a switch

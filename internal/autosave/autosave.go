@@ -32,13 +32,6 @@ func DirOK(dir string) error {
 	return nil
 }
 
-// Path returns the destination filesystem path for a waiting file name
-// under dir. The base name is used so path components in the
-// waiting-file name cannot escape dir.
-func Path(dir, name string) string {
-	return filepath.Join(dir, filepath.Base(name))
-}
-
 // UniqueName returns a base file name derived from name that is not
 // already taken according to taken. If the original base name is free
 // it is returned unchanged; otherwise names of the form "stem (n).ext"
@@ -66,8 +59,9 @@ func UniqueName(name string, taken func(string) bool) string {
 	}
 }
 
-// UniquePath is like Path but never returns a path that already exists
-// under dir, using UniqueName against the local filesystem.
+// UniquePath returns a path for name under dir. The base name is used
+// so path components in the waiting-file name cannot escape dir, and
+// the result is a name that does not already exist there.
 func UniquePath(dir, name string) string {
 	return filepath.Join(dir, UniqueName(name, func(base string) bool {
 		_, err := os.Stat(filepath.Join(dir, base))

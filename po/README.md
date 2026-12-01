@@ -2,7 +2,7 @@
 
 Trayscale uses the same embedded GNU gettext catalogs under this directory for two runtimes:
 
-- **Go strings** — [gotext](https://github.com/leonelquinteros/gotext) loads `po/<lang>/default.po` directly (`locale.Get` / `locale.GetN`).
+- **Go strings** — [gotext](https://github.com/leonelquinteros/gotext) loads `po/<lang>/default.po` directly (`locale.Get`).
 - **GtkBuilder `.ui` labels** — at startup a small pure-Go `.po`→`.mo` compiler materializes catalogs under `$XDG_CACHE_HOME/trayscale-locale/<lang>/LC_MESSAGES/trayscale.mo` (or `~/.cache/...`), then `bindtextdomain("trayscale", …)` so GTK translates attributes marked `translatable="yes"` via `dgettext`. No host `msgfmt` is required at build or run time.
 
 ## Layout
@@ -34,7 +34,7 @@ Optional extraction helper (install separately):
 go run github.com/leonelquinteros/gotext/cli/xgotext@latest -in . -out po/templates
 ```
 
-Merge newly extracted msgids into each language file. Strings wrapped in Go look like `locale.Get("…")` / `locale.GetN(…)`. For Builder XML, mark label (and similar) attributes with `translatable="yes"`.
+Merge newly extracted msgids into each language file. Strings wrapped in Go look like `locale.Get("…")`. For Builder XML, mark label (and similar) attributes with `translatable="yes"`.
 
 ## Locale environment notes
 

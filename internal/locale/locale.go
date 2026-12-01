@@ -79,20 +79,6 @@ func Get(str string, vars ...any) string {
 	return loc.Get(str, vars...)
 }
 
-// GetN returns the plural form of a translation.
-func GetN(singular, plural string, n int, vars ...any) string {
-	mu.RLock()
-	loc := current
-	mu.RUnlock()
-	if loc == nil {
-		if n == 1 {
-			return format(singular, vars...)
-		}
-		return format(plural, vars...)
-	}
-	return loc.GetN(singular, plural, n, vars...)
-}
-
 func format(str string, vars ...any) string {
 	if len(vars) == 0 {
 		return str

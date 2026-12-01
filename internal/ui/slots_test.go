@@ -8,8 +8,6 @@ import (
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/glib"
-	"codeberg.org/puregotk/puregotk/v4/gobject"
-	"codeberg.org/puregotk/puregotk/v4/gtk"
 	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/ipn"
@@ -126,44 +124,5 @@ func TestIdleAddBurst(t *testing.T) {
 	t.Logf("pending idle=%d slots=%d", k, held)
 	if held != 0 {
 		t.Errorf("%d pending idle callbacks hold %d slots", k, held)
-	}
-}
-
-// BenchmarkMullvadPage builds a Mullvad page with 535 nodes.
-func BenchmarkMullvadPage(b *testing.B) {
-	if !initGTK() {
-		b.Skip("no display")
-	}
-	stack := adw.NewViewStack()
-	defer stack.Unref()
-	for b.Loop() {
-		page := NewMullvadPage(&App{}, &tsutil.IPNStatus{State: ipn.Running})
-		vp := stack.AddNamed(page.Widget(), "mullvad")
-		page.Bind(vp)
-		vp.Unref()
-		for i := range 535 {
-			page.getExitNodeRow(mullvadNode(i))
-		}
-		page.applySearch()
-		stack.Remove(page.Widget())
-		page.Widget().Unref()
-	}
-}
-
-// BenchmarkSignalEmit emits a signal connected with gutil.Connect.
-func BenchmarkSignalEmit(b *testing.B) {
-	if !initGTK() {
-		b.Skip("no display")
-	}
-	btn := gtk.NewButton()
-	defer btn.Unref()
-	var n int
-	gutil.Connect(btn, btn.ConnectClicked, func(gtk.Button) { n++ })
-	obj := gutil.Obj(btn)
-	for b.Loop() {
-		gobject.SignalEmitByName(obj, "clicked")
-	}
-	if n == 0 {
-		b.Fatal("handler never ran")
 	}
 }

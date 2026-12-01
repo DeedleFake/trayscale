@@ -30,16 +30,6 @@ func TestEnabled(t *testing.T) {
 	}
 }
 
-func TestPath(t *testing.T) {
-	dir := filepath.Join(string(filepath.Separator), "dest", "inbox")
-
-	require.Equal(t, filepath.Join(dir, "report.pdf"), autosave.Path(dir, "report.pdf"))
-	// Waiting-file names must not escape the destination directory.
-	require.Equal(t, filepath.Join(dir, "evil.txt"), autosave.Path(dir, "../evil.txt"))
-	require.Equal(t, filepath.Join(dir, "nested"), autosave.Path(dir, "a/b/nested"))
-	require.Equal(t, filepath.Join(dir, "only"), autosave.Path(dir, "/abs/only"))
-}
-
 func TestFiles(t *testing.T) {
 	files := []apitype.WaitingFile{
 		{Name: "a.txt", Size: 1},
@@ -98,7 +88,7 @@ func TestDirOK(t *testing.T) {
 }
 
 func TestDestinationPaths(t *testing.T) {
-	dir := filepath.Join(string(filepath.Separator), "var", "taildrop")
+	dir := t.TempDir()
 	files := []apitype.WaitingFile{
 		{Name: "report.pdf", Size: 10},
 		{Name: "../escape.txt", Size: 20},
@@ -110,7 +100,7 @@ func TestDestinationPaths(t *testing.T) {
 
 	dests := make([]string, len(names))
 	for i, name := range names {
-		dests[i] = autosave.Path(dir, name)
+		dests[i] = autosave.UniquePath(dir, name)
 	}
 	require.Equal(t, []string{
 		filepath.Join(dir, "report.pdf"),
@@ -166,4 +156,5 @@ func TestUniquePath(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "note (1).txt"), []byte("b"), 0o644))
 	require.Equal(t, filepath.Join(dir, "note (2).txt"), autosave.UniquePath(dir, "subdir/note.txt"))
+	require.Equal(t, filepath.Join(dir, "evil.txt"), autosave.UniquePath(dir, "../evil.txt"))
 }

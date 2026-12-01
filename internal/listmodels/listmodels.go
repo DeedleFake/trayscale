@@ -55,17 +55,6 @@ func StringsBackward(m *gtk.StringList) iter.Seq2[uint32, string] {
 	}
 }
 
-// StringsForward yields the strings of a GtkStringList in order.
-func StringsForward(m *gtk.StringList) iter.Seq2[uint32, string] {
-	return func(yield func(uint32, string) bool) {
-		for i := range m.GetNItems() {
-			if !yield(i, m.GetString(i)) {
-				return
-			}
-		}
-	}
-}
-
 const (
 	unwanted uint8 = iota
 	wanted

@@ -14,8 +14,6 @@ import (
 func TestGetFallsBackToSource(t *testing.T) {
 	require.Equal(t, "Hello", locale.Get("Hello"))
 	require.Equal(t, "Hello, world", locale.Get("Hello, %s", "world"))
-	require.Equal(t, "1 file", locale.GetN("%d file", "%d files", 1, 1))
-	require.Equal(t, "5 files", locale.GetN("%d file", "%d files", 5, 5))
 }
 
 func TestInitLanguageLoadsPO(t *testing.T) {

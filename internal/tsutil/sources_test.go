@@ -259,9 +259,9 @@ func TestIsNoTaildrop(t *testing.T) {
 			if tt.err != "" {
 				d.filesErr.Store(&tt.err)
 			}
-			_, err := waitingFiles(t.Context(), 0)
+			_, err := localClient.AwaitWaitingFiles(t.Context(), 0)
 			if (err != nil) != (tt.err != "") {
-				t.Fatalf("waitingFiles err = %v", err)
+				t.Fatalf("AwaitWaitingFiles err = %v", err)
 			}
 			if got := isNoTaildrop(err); got != tt.want {
 				t.Fatalf("isNoTaildrop(%v) = %v, want %v", err, got, tt.want)

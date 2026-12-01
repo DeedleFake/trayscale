@@ -76,7 +76,7 @@ flag SettingReadBack "$(all \
   "$(anchor internal/ui/preferences.ui 'id="ExitNodeSelectionRow">.*?<item translatable="yes">Previous exit node<\/item>\s*<item translatable="yes">Recommended exit node<\/item>\s*<\/items>')")"
 flag MenuUsesSetting "$(anchor $APP 'NewSimpleActionStateful\("use_exit_node",.*?ConnectChangeState(?:(?!\n\t\}\)\n).)*?tsutil\.SetUseExitNode\(ctx, s, a\.exitNodeSelection\(\)\)')"
 flag TrayUsesSetting "$(anchor $APP 'OnExitToggle: func\(\) \{\s*sel := a\.exitNodeSelection\(\)(?:(?!\n\t\t\},\n).)*?tsutil\.SetUseExitNode\(ctx, toggle, sel\)')"
-flag RecommendedUsesAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'if use && sel == SelectRecommendedExitNode \{\s*err := editPrefs\(ctx, &ipn\.MaskedPrefs\{\s*AutoExitNode:\s*ipn\.AnyExitNode,\s*AutoExitNodeSet:\s*true,')"
+flag RecommendedUsesAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'if use && sel == SelectRecommendedExitNode \{\s*err := useAutoExitNode\(ctx\)')"
 flag PreviousPinsRestoredAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'\n\treturn keepPreviousExitNode\(ctx\)\n\}\n')"
 flag OffPinsAutoNode "$(all \
   "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'if !use \{\s*return DisableExitNode\(ctx\)')" \
@@ -86,12 +86,8 @@ flag SuggestRejectsEmpty "$(all \
   "$(anchor $CLIENT 'func useSuggestedExitNode\('"$FUNC_BODY"'id, err := suggestExitNode\(ctx\)')" \
   "$(anchor $CLIENT 'func keepPreviousExitNode\('"$FUNC_BODY"'id, err = suggestExitNode\(ctx\)')")"
 flag KeepUndoesFailedPin "$(anchor $CLIENT 'func keepPreviousExitNode\('"$FUNC_BODY"'id, err = suggestExitNode\(ctx\)\s*if err != nil \{(?:\s*\/\/[^\n]*)*\s*return errors\.Join\(err, localClient\.SetUseExitNode\(ctx, false\)\)')"
-flag PeerPageOffKeepsPrior "$(all \
-  "$(anchor internal/ui/widgets.go 'err = tsutil\.ExitNode\(context\.TODO\(\), id\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')" \
-  "$(anchor internal/ui/peerpage.go 'connectUseAsExitNode\(sw, func\(\) tailcfg\.StableNodeID \{ return page\.peer\.StableID\(\) \}\)')")"
-flag MullvadPageOffKeepsPrior "$(all \
-  "$(anchor internal/ui/widgets.go 'err = tsutil\.ExitNode\(context\.TODO\(\), id\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')" \
-  "$(anchor internal/ui/mullvadpage.go 'connectUseAsExitNode\(sw, func\(\) tailcfg\.StableNodeID \{ return peer\.StableID\(\) \}\)')")"
+flag PeerPageOffKeepsPrior "$(anchor internal/ui/peerpage.go 'err = tsutil\.ExitNode\(context\.TODO\(\), page\.peer\.StableID\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
+flag MullvadPageOffKeepsPrior "$(anchor internal/ui/mullvadpage.go 'err = tsutil\.ExitNode\(context\.TODO\(\), peer\.StableID\(\)\)\s*\} else \{\s*err = tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
 flag AdvertiseKeepsPrior "$(anchor internal/ui/selfpage.go 'connectSwitch\(page\.AdvertiseExitNodeRow, "advertise exit node", func\(s bool\) error \{\s*if s \{\s*err := tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
 
 echo "code facts (model constants):"

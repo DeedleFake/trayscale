@@ -463,7 +463,7 @@ func (page *MullvadPage) getExitNodeRow(peer tailcfg.NodeView) *mullvadExitNodeR
 		if s == sw.GetState() {
 			return false
 		}
-		node.sw.dirty = true
+		node.sw.synced = false
 
 		if s {
 			err := tsutil.AdvertiseExitNode(context.TODO(), false)

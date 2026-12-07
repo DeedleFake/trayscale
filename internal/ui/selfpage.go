@@ -255,7 +255,7 @@ func (page *SelfPage) connectSwitch(row *adw.SwitchRow, what string, set func(bo
 		if s == sw.GetState() {
 			return false
 		}
-		cs.dirty = true
+		cs.synced = false
 
 		err := set(s)
 		if err != nil {

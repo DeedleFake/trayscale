@@ -178,7 +178,7 @@ func (page *PeerPage) init(a *App, status *tsutil.IPNStatus, peer tailcfg.NodeVi
 		if s == sw.GetState() {
 			return false
 		}
-		page.exitSwitch.dirty = true
+		page.exitSwitch.synced = false
 
 		if s {
 			err := tsutil.AdvertiseExitNode(context.TODO(), false)
@@ -268,7 +268,7 @@ func (page *PeerPage) updateIPN(status *tsutil.IPNStatus) bool {
 
 	sendFile := status.FileTargets.Contains(peer.StableID())
 	exitNode := peer == status.ExitNode()
-	if samePeer && c.sendFile == sendFile && c.exitNode == exitNode && !page.exitSwitch.dirty {
+	if samePeer && c.sendFile == sendFile && c.exitNode == exitNode && page.exitSwitch.synced {
 		return true
 	}
 

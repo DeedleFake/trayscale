@@ -35,25 +35,20 @@ func rowSwitch(row *adw.SwitchRow) *gtk.Switch {
 	return gutil.MustCast[gtk.Switch](w, gtk.SwitchGLibType())
 }
 
-// cachedSwitch wraps a GtkSwitch and skips redundant SetState/SetActive
-// calls when the value has not changed. Setting dirty forces the next
-// set to reconcile the widget after a user toggle.
 type cachedSwitch struct {
-	sw    *gtk.Switch
-	init  bool
-	val   bool
-	dirty bool
+	sw     *gtk.Switch
+	val    bool
+	synced bool
 }
 
 func (c *cachedSwitch) set(v bool) {
-	if c.init && c.val == v && !c.dirty {
+	if c.synced && c.val == v {
 		return
 	}
 	c.sw.SetState(v)
 	c.sw.SetActive(v)
-	c.init = true
 	c.val = v
-	c.dirty = false
+	c.synced = true
 }
 
 // setPlaceholder gives lb a placeholder row titled title.

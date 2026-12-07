@@ -412,11 +412,11 @@ func TestPeerPageCachedUpdates(t *testing.T) {
 
 	// Simulate a user toggling the switch while status stays active:
 	// dirty flag ensures the next Update reconciles it back to true.
-	page.exitSwitch.dirty = true
+	page.exitSwitch.synced = false
 	page.exitSwitch.sw.SetActive(false)
 	page.Update(s2)
 	if !page.exitSwitch.sw.GetActive() || !page.exitSwitch.sw.GetState() {
-		t.Fatal("dirty switch was not reconciled on unchanged status")
+		t.Fatal("toggled switch was not reconciled on unchanged status")
 	}
 
 	// New peer NodeView: renamed, offline, new address and route.

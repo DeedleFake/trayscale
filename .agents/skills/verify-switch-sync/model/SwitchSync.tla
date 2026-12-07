@@ -21,11 +21,11 @@ EXTENDS Naturals, Sequences
 CONSTANTS
   MaxUser, MaxOther, MaxNotify, MaxFails, MaxDropped,
   HandlerIgnoresSameState, \* handlers: return false when s == sw.GetState()
-  HandlerMarksDirty,       \* handlers: set dirty before the LocalAPI call
+  HandlerClearsSynced,     \* handlers: clear synced before the LocalAPI call
   FailureFlipsBack,        \* handlers: sw.SetActive(!s) when the call fails
-  SetSkipsOnlyClean,       \* wid: set skips only when init && val == v && !dirty
+  SetSkipsOnlySynced,      \* wid: set skips only when synced && val == v
   SetStateFirst,           \* wid: set calls SetState(v) before SetActive(v)
-  PeerSkipChecksDirty,     \* peer: updateIPN's early return requires !dirty
+  PeerSkipChecksSynced,    \* peer: updateIPN's early return requires synced
   UpdatesCallSet           \* self, peer, mv: each update calls set with the status's value
 
 VARIABLES
@@ -36,11 +36,12 @@ VARIABLES
   active,    \* GtkSwitch is_active, where the handle is (gs set_active)
   state,     \* GtkSwitch state, the checked look (gs set_state)
   anim,      \* a click's toggle animation is running (gs begin_toggle_animation)
-  init, val, dirty, \* cachedSwitch fields (wid:41-46)
+  val, synced, \* cachedSwitch fields (wid:38-42)
+  updated,   \* a status has reached set; on the peer page, c.init (peer:266)
   spurious,  \* a status update made the handler call the LocalAPI
   budget
 
-vars == <<p, wire, pending, mainQ, active, state, anim, init, val, dirty, spurious, budget>>
+vars == <<p, wire, pending, mainQ, active, state, anim, val, synced, updated, spurious, budget>>
 
 NoPending == [ok |-> FALSE, v |-> FALSE]
 
@@ -53,9 +54,9 @@ Init ==
   /\ active = FALSE
   /\ state = FALSE
   /\ anim = FALSE
-  /\ init = FALSE
   /\ val = FALSE
-  /\ dirty = FALSE
+  /\ synced = FALSE
+  /\ updated = FALSE
   /\ spurious = FALSE
   /\ budget = [user |-> 0, other |-> 0, notify |-> 0, fails |-> 0, dropped |-> 0]
 
@@ -90,30 +91,30 @@ Spent(o) ==
 \* the animation, and if the handle moves, it emits state-set(v). Our
 \* handler runs first (self:254-268, peer:177-203, mv:462-488). When it
 \* returns FALSE, the class handler sets state = v. When it takes the
-\* toggle, it marks dirty, calls the LocalAPI, and returns TRUE, so state
+\* toggle, it clears synced, calls the LocalAPI, and returns TRUE, so state
 \* keeps the old value until a status says otherwise. On an error it
 \* calls sw.SetActive(!s), whose nested state-set(!s) matches state and
 \* goes to the class handler.
 UserSetsActive(v, cost) ==
   /\ anim' = FALSE
   /\ IF active = v
-     THEN /\ UNCHANGED <<p, wire, active, state, dirty>>
+     THEN /\ UNCHANGED <<p, wire, active, state, synced>>
           /\ budget' = [budget EXCEPT !.user = @ + cost]
      ELSE IF HandlerIgnoresSameState /\ v = state
           THEN /\ active' = v
                /\ state' = v
-               /\ UNCHANGED <<p, wire, dirty>>
+               /\ UNCHANGED <<p, wire, synced>>
                /\ budget' = [budget EXCEPT !.user = @ + cost]
           ELSE \E o \in Outcomes :
                  /\ Allowed(o)
                  /\ LET r == AfterCall(v, o) IN
                       /\ p' = r.p
                       /\ wire' = r.wire
-                 /\ dirty' = (dirty \/ HandlerMarksDirty)
+                 /\ synced' = (synced /\ ~HandlerClearsSynced)
                  /\ active' = IF o = "fail" /\ FailureFlipsBack THEN ~v ELSE v
                  /\ UNCHANGED state
                  /\ budget' = [Spent(o) EXCEPT !.user = @ + cost]
-  /\ UNCHANGED <<pending, mainQ, init, val, spurious>>
+  /\ UNCHANGED <<pending, mainQ, val, updated, spurious>>
 
 \* A click or keyboard activation starts the toggle animation
 \* (gs click_gesture_released, activate). A click during the animation
@@ -124,7 +125,7 @@ UserClicks ==
   /\ budget.user < MaxUser
   /\ anim' = TRUE
   /\ budget' = [budget EXCEPT !.user = @ + 1]
-  /\ UNCHANGED <<p, wire, pending, mainQ, active, state, init, val, dirty, spurious>>
+  /\ UNCHANGED <<p, wire, pending, mainQ, active, state, val, synced, updated, spurious>>
 
 AnimationEnds ==
   /\ anim
@@ -137,15 +138,14 @@ UserDrags ==
 
 \* ---------------- Status updates ----------------
 
-\* cachedSwitch.set(v) (wid:48-57). Both SetState and SetActive end the
+\* cachedSwitch.set(v) (wid:44-52). Both SetState and SetActive end the
 \* animation. With SetState first, state = v before SetActive emits
 \* state-set(v), so the handler returns FALSE (in GTK 4.0, set_state
 \* itself calls set_active(v), with the same result). With SetActive
 \* first, the handler sees v # state and takes it as a user toggle.
 Skips(v) ==
-  /\ init
   /\ val = v
-  /\ (~SetSkipsOnlyClean \/ ~dirty)
+  /\ (synced \/ ~SetSkipsOnlySynced)
 
 ApplySet(v) ==
   LET emits == active # v
@@ -154,11 +154,11 @@ ApplySet(v) ==
       calls == emits /\ ~(HandlerIgnoresSameState /\ v = seen)
   IN
   /\ anim' = FALSE
-  /\ init' = TRUE
   /\ val' = v
+  /\ synced' = TRUE
+  /\ updated' = TRUE
   /\ state' = v
   /\ active' = v
-  /\ dirty' = FALSE
   /\ IF ~calls
      THEN UNCHANGED <<p, wire, spurious, budget>>
      ELSE \E o \in Outcomes :
@@ -173,13 +173,13 @@ ApplySet(v) ==
 \* PeerPage.updateIPN (peer:271-297), or MullvadPage.Update (mv:196).
 \* Each calls set with the status's value. PeerPage first returns early
 \* when nothing it shows changed; that skip lands only where set would
-\* also skip, unless it ignores dirty.
+\* also skip, unless it ignores synced.
 AppUpdates ==
   /\ mainQ # <<>>
   /\ LET v == Head(mainQ) IN
        /\ mainQ' = Tail(mainQ)
-       /\ IF ~UpdatesCallSet \/ Skips(v) \/ (~PeerSkipChecksDirty /\ init /\ val = v)
-          THEN UNCHANGED <<p, wire, active, state, anim, init, val, dirty, spurious, budget>>
+       /\ IF ~UpdatesCallSet \/ Skips(v) \/ (~PeerSkipChecksSynced /\ updated /\ val = v)
+          THEN UNCHANGED <<p, wire, active, state, anim, val, synced, updated, spurious, budget>>
           ELSE ApplySet(v)
   /\ UNCHANGED pending
 
@@ -192,7 +192,7 @@ OtherClientChanges ==
   /\ p' = ~p
   /\ wire' = Append(wire, ~p)
   /\ budget' = [budget EXCEPT !.other = @ + 1]
-  /\ UNCHANGED <<pending, mainQ, active, state, anim, init, val, dirty, spurious>>
+  /\ UNCHANGED <<pending, mainQ, active, state, anim, val, synced, updated, spurious>>
 
 \* A notify about something else (a netmap, engine state) carries the
 \* current prefs.
@@ -200,21 +200,21 @@ DaemonNotifies ==
   /\ budget.notify < MaxNotify
   /\ wire' = Append(wire, p)
   /\ budget' = [budget EXCEPT !.notify = @ + 1]
-  /\ UNCHANGED <<p, pending, mainQ, active, state, anim, init, val, dirty, spurious>>
+  /\ UNCHANGED <<p, pending, mainQ, active, state, anim, val, synced, updated, spurious>>
 
 \* Bus.Run reads one event and overwrites pending (bus:96-108).
 BusReads ==
   /\ wire # <<>>
   /\ pending' = [ok |-> TRUE, v |-> Head(wire)]
   /\ wire' = Tail(wire)
-  /\ UNCHANGED <<p, mainQ, active, state, anim, init, val, dirty, spurious, budget>>
+  /\ UNCHANGED <<p, mainQ, active, state, anim, val, synced, updated, spurious, budget>>
 
 \* Bus.Run publishes pending: New IdleAdds the update (bus:88-92, bus:119-126).
 BusPublishes ==
   /\ pending.ok
   /\ pending' = NoPending
   /\ mainQ' = Append(mainQ, pending.v)
-  /\ UNCHANGED <<p, wire, active, state, anim, init, val, dirty, spurious, budget>>
+  /\ UNCHANGED <<p, wire, active, state, anim, val, synced, updated, spurious, budget>>
 
 Next ==
   \/ UserClicks
@@ -235,7 +235,7 @@ TypeOK ==
   /\ wire \in Seq(BOOLEAN)
   /\ pending \in [ok : BOOLEAN, v : BOOLEAN]
   /\ mainQ \in Seq(BOOLEAN)
-  /\ {active, state, anim, init, val, dirty, spurious} \subseteq BOOLEAN
+  /\ {active, state, anim, val, synced, updated, spurious} \subseteq BOOLEAN
 
 \* Nothing is on its way: no notify unread, nothing to publish, no update
 \* queued, and no toggle animation running.

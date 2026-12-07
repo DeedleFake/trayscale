@@ -7,7 +7,7 @@ description: Model-check that Trayscale's preference switches on the self, peer,
 
 The model in `model/SwitchSync.tla` checks one preference switch: `Advertise exit node`, `Allow LAN access`, `Accept routes`, or `Accept DNS` on the self page, `Use as exit node` on a peer page, or a node's switch on the Mullvad page. TLC, the TLA+ model checker, tries every order of user toggles, LocalAPI outcomes, notifies, bus coalescing, and status updates within the bounds.
 
-`cachedSwitch.set` skips a status update when the switch already shows that value. A user toggle leaves the switch out of step with what it last showed, so the handlers mark it dirty and `set` won't skip the next update. The model checks that this is enough.
+`cachedSwitch.set` skips a status update when the switch already shows that value. A user toggle leaves the switch out of step with what it last showed, so the handlers clear its `synced` flag and `set` won't skip the next update. The model checks that this is enough.
 
 ## Run it
 
@@ -43,11 +43,11 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | Constant | TRUE when the code has | Property that fails without it |
 |---|---|---|
 | `HandlerIgnoresSameState` | each state-set handler starting with `if s == sw.GetState() { return false }` | `NoCallFromUpdate` |
-| `HandlerMarksDirty` | each handler setting its `cachedSwitch`'s `dirty = true` right after that guard | `SwitchShowsPref` |
+| `HandlerClearsSynced` | each handler setting its `cachedSwitch`'s `synced = false` right after that guard | `SwitchShowsPref` |
 | `FailureFlipsBack` | each handler calling `sw.SetActive(!s)` and returning true when the LocalAPI call fails | `SwitchShowsPref` |
-| `SetSkipsOnlyClean` | `cachedSwitch.set` skipping only when `c.init && c.val == v && !c.dirty` | `SwitchShowsPref` |
+| `SetSkipsOnlySynced` | `cachedSwitch.set` skipping only when `c.synced && c.val == v` | `SwitchShowsPref` |
 | `SetStateFirst` | `set` calling `c.sw.SetState(v)` before `c.sw.SetActive(v)` | `NoCallFromUpdate` |
-| `PeerSkipChecksDirty` | `PeerPage.updateIPN`'s early return requiring `!page.exitSwitch.dirty` | `SwitchShowsPref` |
+| `PeerSkipChecksSynced` | `PeerPage.updateIPN`'s early return requiring `page.exitSwitch.synced` | `SwitchShowsPref` |
 | `UpdatesCallSet` | `SelfPage.UpdateIPN` calling `set` on its four switches, `PeerPage.updateIPN` calling `page.exitSwitch.set(exitNode)`, and `MullvadPage.Update` calling `row.sw.set(exitNode)` | `SwitchShowsPref` |
 
 When a check fails:
@@ -66,7 +66,7 @@ Each main-thread callback is one step: a GTK input event with its whole state-se
 |---|---|
 | `UserClicks`, `AnimationEnds` | a click or keyboard activation starts GtkSwitch's toggle animation, and its end calls `gtk_switch_set_active(!active)` |
 | `UserDrags` | a drag ends with `gtk_switch_set_active` on either side |
-| inside both | the state-set handler: the same-state guard, `dirty = true`, the LocalAPI call, and `SetActive(!s)` on an error. Returning true keeps GTK's class handler from setting `state` |
+| inside both | the state-set handler: the same-state guard, `synced = false`, the LocalAPI call, and `SetActive(!s)` on an error. Returning true keeps GTK's class handler from setting `state` |
 | `AppUpdates` | `SelfPage.UpdateIPN`, `PeerPage.updateIPN`, or `MullvadPage.Update` calling `cachedSwitch.set` |
 | `OtherClientChanges` | the CLI, the admin console, or another switch changing the value |
 | `DaemonNotifies` | a notify about something else, carrying the current prefs |
@@ -80,7 +80,7 @@ GtkSwitch's side, read from `gtk/gtkswitch.c` at GTK 4.0.0 and 4.18.6 and confir
 - `state-set` runs the handler first. When it returns false, the class handler sets `state` to the new value.
 - In GTK 4.0, `set_state` also calls `set_active` with the same value. Later versions don't. Because `set` calls `SetActive` right after, both give the same result.
 
-`spurious` is a ghost variable. It records that a status update ran the handler's LocalAPI call.
+`updated` is `PeerPage`'s `c.init`: a status has reached `set`. The model uses it only when `PeerSkipChecksSynced` is FALSE. `spurious` is a ghost variable. It records that a status update ran the handler's LocalAPI call.
 
 ## Bounds and assumptions
 
@@ -98,7 +98,7 @@ GtkSwitch's side, read from `gtk/gtkswitch.c` at GTK 4.0.0 and 4.18.6 and confir
 
 ## Coverage
 
-Sync commit: `d450f94`
+Sync commit: `0da34f0`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

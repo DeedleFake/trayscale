@@ -67,20 +67,20 @@ flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
 GUARD='gutil\.Connect\(sw, sw\.ConnectStateSet, func\(_ gtk\.Switch, s bool\) bool \{\s*if s == sw\.GetState\(\) \{\s*return false\s*\}\s*'
 # The handler's error path, after the LocalAPI call.
 FLIP='if err != nil \{\s*slog\.Error\([^\n]*\)\s*sw\.SetActive\(!s\)\s*return true\s*\}\s*return true\s*\}\)'
-SET_BODY='func \(c \*cachedSwitch\) set\(v bool\) \{\s*if c\.init && c\.val == v && !c\.dirty \{\s*return\s*\}\s*'
+SET_BODY='func \(c \*cachedSwitch\) set\(v bool\) \{\s*if c\.synced && c\.val == v \{\s*return\s*\}\s*'
 flag HandlerIgnoresSameState "$(all \
   "$(anchor $SELF "$GUARD")" "$(anchor $PEER "$GUARD")" "$(anchor $MV "$GUARD")")"
-flag HandlerMarksDirty "$(all \
-  "$(anchor $SELF "${GUARD}cs\.dirty = true")" \
-  "$(anchor $PEER "${GUARD}page\.exitSwitch\.dirty = true")" \
-  "$(anchor $MV "${GUARD}node\.sw\.dirty = true")")"
+flag HandlerClearsSynced "$(all \
+  "$(anchor $SELF "${GUARD}cs\.synced = false")" \
+  "$(anchor $PEER "${GUARD}page\.exitSwitch\.synced = false")" \
+  "$(anchor $MV "${GUARD}node\.sw\.synced = false")")"
 flag FailureFlipsBack "$(all \
-  "$(anchor $SELF "${GUARD}cs\.dirty = true\s*err := set\(s\)\s*$FLIP")" \
-  "$(anchor $PEER "${GUARD}page\.exitSwitch\.dirty = true(?:(?!\}\)\n).)*?$FLIP")" \
-  "$(anchor $MV "${GUARD}node\.sw\.dirty = true(?:(?!\}\)\n).)*?$FLIP")")"
-flag SetSkipsOnlyClean "$(anchor $WID "$SET_BODY")"
+  "$(anchor $SELF "${GUARD}cs\.synced = false\s*err := set\(s\)\s*$FLIP")" \
+  "$(anchor $PEER "${GUARD}page\.exitSwitch\.synced = false(?:(?!\}\)\n).)*?$FLIP")" \
+  "$(anchor $MV "${GUARD}node\.sw\.synced = false(?:(?!\}\)\n).)*?$FLIP")")"
+flag SetSkipsOnlySynced "$(anchor $WID "$SET_BODY")"
 flag SetStateFirst "$(anchor $WID 'func \(c \*cachedSwitch\) set\(v bool\) \{(?:(?!\n\}\n).)*?c\.sw\.SetState\(v\)\s*c\.sw\.SetActive\(v\)')"
-flag PeerSkipChecksDirty "$(anchor $PEER 'if samePeer [^\n]*&& !page\.exitSwitch\.dirty \{\s*return true\s*\}')"
+flag PeerSkipChecksSynced "$(anchor $PEER 'if samePeer [^\n]*&& page\.exitSwitch\.synced \{\s*return true\s*\}')"
 flag UpdatesCallSet "$(all \
   "$(anchor $SELF 'page\.switches\[page\.AdvertiseExitNodeRow\]\.set\(status\.Prefs\.AdvertisesExitNode\(\)\)\s*page\.switches\[page\.AllowLANAccessRow\]\.set\(status\.Prefs\.ExitNodeAllowLANAccess\(\)\)\s*page\.switches\[page\.AcceptRoutesRow\]\.set\(status\.Prefs\.RouteAll\(\)\)\s*page\.switches\[page\.AcceptDNSRow\]\.set\(status\.Prefs\.CorpDNS\(\)\)')" \
   "$(anchor $PEER '\n\tpage\.exitSwitch\.set\(exitNode\)\n')" \

@@ -58,7 +58,7 @@ Each of these edits made the named test fail at the first sequences, and was the
 
 ## Coverage
 
-Sync commit: `d450f94`
+Sync commit: `0da34f0`
 
 Move the sync commit forward after you confirm, at the new commit, that the steps and checks still reach the code below. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

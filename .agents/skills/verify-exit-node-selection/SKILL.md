@@ -142,7 +142,7 @@ Fixing it needs Trayscale to record the last node it saw in use instead of relyi
 
 ## Coverage
 
-Sync commit: `d450f94`
+Sync commit: `0da34f0`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

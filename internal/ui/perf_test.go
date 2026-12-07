@@ -81,8 +81,6 @@ func newBenchWindow(b *testing.B, nPeers, nMullvad int) (*MainWindow, *tsutil.IP
 	return win, status, peers
 }
 
-// BenchmarkMainWindowNoopUpdate measures an IPN status update across 200
-// peers and 150 Mullvad nodes when no peer state changed.
 func BenchmarkMainWindowNoopUpdate(b *testing.B) {
 	win, status, _ := newBenchWindow(b, 200, 150)
 	b.ResetTimer()
@@ -91,8 +89,6 @@ func BenchmarkMainWindowNoopUpdate(b *testing.B) {
 	}
 }
 
-// BenchmarkMainWindowPeerChurn measures an IPN status update across 200
-// peers and 150 Mullvad nodes when one peer flips online/offline.
 func BenchmarkMainWindowPeerChurn(b *testing.B) {
 	win, base, _ := newBenchWindow(b, 200, 150)
 
@@ -116,8 +112,6 @@ func BenchmarkMainWindowPeerChurn(b *testing.B) {
 	}
 }
 
-// BenchmarkMainWindowEngineUpdate measures the 2-second engine status
-// tick across 200 peers where 2 peers have active traffic and 198 are idle.
 func BenchmarkMainWindowEngineUpdate(b *testing.B) {
 	win, _, peers := newBenchWindow(b, 200, 150)
 
@@ -140,8 +134,6 @@ func BenchmarkMainWindowEngineUpdate(b *testing.B) {
 	}
 }
 
-// BenchmarkMainWindowPeerSearch measures typing and clearing search
-// queries on a 200-peer window.
 func BenchmarkMainWindowPeerSearch(b *testing.B) {
 	win, _, _ := newBenchWindow(b, 200, 150)
 	queries := []string{"peer-01", "peer-015", "zzz", ""}
@@ -154,8 +146,6 @@ func BenchmarkMainWindowPeerSearch(b *testing.B) {
 	}
 }
 
-// BenchmarkMullvadPageApplySearch measures refreshing Mullvad search
-// filtering and sorting across 535 nodes.
 func BenchmarkMullvadPageApplySearch(b *testing.B) {
 	if !initGTK() {
 		b.Skip("no display")

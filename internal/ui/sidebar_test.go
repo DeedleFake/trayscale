@@ -237,9 +237,6 @@ func TestPeerUpdatesDontRebuildSidebar(t *testing.T) {
 	update("peers removed", peers[100:])
 }
 
-// TestRestackPreservesChromeAndSections checks that incremental restack
-// keeps stackOrder aligned with GTK, restores stack-page chrome via Bind
-// across search and hide-offline toggles, and updates section headers.
 func TestRestackPreservesChromeAndSections(t *testing.T) {
 	requireGTK(t)
 
@@ -293,14 +290,12 @@ func TestRestackPreservesChromeAndSections(t *testing.T) {
 		"charlie": "Offline",
 	})
 
-	// Hide offline peers: prefix stays untouched, offline section gone.
 	win.SetShowOffline(false)
 	checkSections("hide offline", map[string]string{
 		"exit":  "Exit Nodes",
 		"alpha": "Online",
 	})
 
-	// Search filters to bravo (no sections), then clear search restores sections and chrome.
 	win.setPeerQuery("bravo")
 	checkSections("search", map[string]string{})
 	if got := win.stackPages["bravo"].GetTitle(); got != "bravo" {
@@ -324,7 +319,6 @@ func TestRestackPreservesChromeAndSections(t *testing.T) {
 		t.Error("restored exit page lost icon name")
 	}
 
-	// Alpha goes offline: bravo now starts Online, alpha now starts Offline.
 	alphaOff := layoutPeer(t, "alpha", "alpha", false, false, false)
 	status2 := layoutStatus([]tailcfg.NodeView{exit, alphaOff, bravo, charlie})
 	status2.Prefs = status.Prefs
@@ -336,9 +330,6 @@ func TestRestackPreservesChromeAndSections(t *testing.T) {
 	})
 }
 
-// TestPeerPageCachedUpdates checks that PeerPage updates every widget
-// when peer fields or engine stats change and reconciles ExitNodeRow
-// after a user toggle even when the next status keeps the same state.
 func TestPeerPageCachedUpdates(t *testing.T) {
 	requireGTK(t)
 
@@ -399,7 +390,6 @@ func TestPeerPageCachedUpdates(t *testing.T) {
 		t.Fatal("ExitNodeRow state wrong initially")
 	}
 
-	// Same peer pointer, exit node turned on, file target removed.
 	s2 := layoutStatus([]tailcfg.NodeView{p1})
 	s2.Prefs = (&ipn.Prefs{ExitNodeID: "p1"}).View()
 	page.Update(s2)
@@ -410,8 +400,6 @@ func TestPeerPageCachedUpdates(t *testing.T) {
 		t.Fatal("exit node activation did not update switch and stack page")
 	}
 
-	// Simulate a user toggling the switch while status stays active:
-	// dirty flag ensures the next Update reconciles it back to true.
 	page.exitSwitch.synced = false
 	page.exitSwitch.sw.SetActive(false)
 	page.Update(s2)
@@ -419,7 +407,6 @@ func TestPeerPageCachedUpdates(t *testing.T) {
 		t.Fatal("toggled switch was not reconciled on unchanged status")
 	}
 
-	// New peer NodeView: renamed, offline, new address and route.
 	ls := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
 	p2 := mkPeer("beta", false, false, ls, "100.64.0.2/32", "")
 	s3 := layoutStatus([]tailcfg.NodeView{p2})
@@ -441,7 +428,6 @@ func TestPeerPageCachedUpdates(t *testing.T) {
 		t.Fatalf("routes len = %d, want 0", page.routeModel.Len())
 	}
 
-	// Engine updates: initial, partial change, and unchanged.
 	hs := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	page.Update(&tsutil.EngineStatus{LivePeers: map[key.NodePublic]ipnstate.PeerStatusLite{
 		k: {RxBytes: 123, TxBytes: 456, LastHandshake: hs},

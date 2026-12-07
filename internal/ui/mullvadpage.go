@@ -543,8 +543,6 @@ func isASCIISpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
 }
 
-// splitCityState splits a trailing two-letter uppercase state suffix,
-// matching `^(.*),?\s+([A-Z]{2})$` without regexp overhead.
 func splitCityState(str string) (city, state string) {
 	n := len(str)
 	if n < 3 {

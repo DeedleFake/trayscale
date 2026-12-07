@@ -65,8 +65,8 @@ type MainWindow struct {
 
 	pages         map[string]Page
 	stackPages    map[string]*adw.ViewStackPage // Each holds a reference.
-	stackOrder    []string                      // Names currently in PeersStack, in order.
-	stackSections map[string]string             // Non-empty section titles currently set on ViewStackPages.
+	stackOrder    []string
+	stackSections map[string]string
 	showOffline   bool
 	peerQuery     string
 	ipn           *tsutil.IPNStatus
@@ -375,9 +375,6 @@ func (win *MainWindow) setPeerQuery(q string) {
 	win.applyLayout(win.ipn)
 }
 
-// applyLayout restacks the sidebar when desired order changes, then
-// applies section headers. Search, hide-offline, and category
-// membership all use this path.
 func (win *MainWindow) applyLayout(status *tsutil.IPNStatus) {
 	if status == nil {
 		return
@@ -610,19 +607,13 @@ func searchSidebarLayout(peerNames []string, status *tsutil.IPNStatus, query str
 	return layout
 }
 
-// restack reorders PeersStack to match order while keeping the longest
-// prefix of order that already appears as a subsequence of the stack,
-// so only pages that are hidden or moved out of order are removed and
-// re-added.
 func (win *MainWindow) restack(order []string) {
 	visible := win.PeersStack.GetVisibleChildName()
 
-	k := 0
 	kept := make([]string, 0, min(len(win.stackOrder), len(order)))
 	for _, name := range win.stackOrder {
-		if k < len(order) && name == order[k] {
+		if len(kept) < len(order) && name == order[len(kept)] {
 			kept = append(kept, name)
-			k++
 			continue
 		}
 		if page := win.pages[name]; page != nil {
@@ -631,7 +622,7 @@ func (win *MainWindow) restack(order []string) {
 	}
 	win.stackOrder = kept
 
-	for _, name := range order[k:] {
+	for _, name := range order[len(kept):] {
 		if page := win.pages[name]; page != nil {
 			win.addPage(name, page)
 		}

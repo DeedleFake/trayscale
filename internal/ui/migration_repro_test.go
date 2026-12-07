@@ -102,13 +102,34 @@ func TestRestackReleasesReplacedStackPage(t *testing.T) {
 	if !pageB.Update(nil) || pageB.page.GetTitle() != "still-bound" {
 		t.Fatal("filtered page cannot update its stack page")
 	}
+	if replaced != 0 {
+		t.Fatalf("kept prefix stack page finalized %d times, want 0", replaced)
+	}
+
+	win.restack([]string{"b", "a"})
 	if replaced != 1 {
 		t.Fatalf("replaced stack page finalized %d times, want 1", replaced)
 	}
-
-	win.Dispose()
 	if kept != 1 {
-		t.Fatalf("filtered stack page finalized %d times after Destroy, want 1", kept)
+		t.Fatalf("re-added stack page finalized %d times, want 1", kept)
+	}
+
+	var filtered int
+	gutil.OnFinalize(win.stackPages["a"], func() { filtered++ })
+	win.restack([]string{"b"})
+	if filtered != 0 {
+		t.Fatalf("filtered stack page finalized %d times, want 0", filtered)
+	}
+
+	var attached int
+	gutil.OnFinalize(win.stackPages["b"], func() { attached++ })
+	win.Dispose()
+	if filtered != 1 {
+		t.Fatalf("filtered stack page finalized %d times after Dispose, want 1", filtered)
+	}
+	win.PeersStack.Unref()
+	if attached != 1 {
+		t.Fatalf("attached stack page finalized %d times after stack Unref, want 1", attached)
 	}
 }
 

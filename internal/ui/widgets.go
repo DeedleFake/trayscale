@@ -35,12 +35,25 @@ func rowSwitch(row *adw.SwitchRow) *gtk.Switch {
 	return gutil.MustCast[gtk.Switch](w, gtk.SwitchGLibType())
 }
 
-// setSwitch sets both the state and the active property of a switch
-// row's switch.
-func setSwitch(row *adw.SwitchRow, v bool) {
-	sw := rowSwitch(row)
-	sw.SetState(v)
-	sw.SetActive(v)
+// cachedSwitch wraps a GtkSwitch and skips redundant SetState/SetActive
+// calls when the value has not changed. Setting dirty forces the next
+// set to reconcile the widget after a user toggle.
+type cachedSwitch struct {
+	sw    *gtk.Switch
+	init  bool
+	val   bool
+	dirty bool
+}
+
+func (c *cachedSwitch) set(v bool) {
+	if c.init && c.val == v && !c.dirty {
+		return
+	}
+	c.sw.SetState(v)
+	c.sw.SetActive(v)
+	c.init = true
+	c.val = v
+	c.dirty = false
 }
 
 // setPlaceholder gives lb a placeholder row titled title.

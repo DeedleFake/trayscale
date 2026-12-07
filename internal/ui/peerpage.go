@@ -5,9 +5,9 @@ import (
 	_ "embed"
 	"log/slog"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/gio"
@@ -20,7 +20,6 @@ import (
 	"deedles.dev/trayscale/internal/listmodels"
 	"deedles.dev/trayscale/internal/locale"
 	"deedles.dev/trayscale/internal/tsutil"
-	"deedles.dev/xiter"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 )
@@ -34,6 +33,26 @@ var peerPageClass = gobj.Widget[PeerPage](gobj.WidgetSpec{
 	Template: peerPageXML,
 })
 
+type peerIPNCache struct {
+	init           bool
+	sendFile       bool
+	online         bool
+	exitNodeOption bool
+	exitNode       bool
+	stackTitle     string
+	hostname       string
+	fqdn           string
+	created        time.Time
+	lastSeen       time.Time
+}
+
+type peerEngineCache struct {
+	init          bool
+	rxBytes       int64
+	txBytes       int64
+	lastHandshake time.Time
+}
+
 type PeerPage struct {
 	gobj.Base
 
@@ -42,6 +61,7 @@ type PeerPage struct {
 	peer      tailcfg.NodeView
 	actions   *gio.SimpleActionGroup
 	iconNames *[]string
+	iconName  string
 
 	Page                  *adw.StatusPage
 	IPList                *gtk.ListBox
@@ -64,9 +84,13 @@ type PeerPage struct {
 	DropTarget            *gtk.DropTarget
 
 	sendFileAction *gio.SimpleAction
+	exitSwitch     cachedSwitch
 
 	addrModel  *gobj.List[netip.Addr]
 	routeModel *gobj.List[netip.Prefix]
+
+	ipn    peerIPNCache
+	engine peerEngineCache
 }
 
 func NewPeerPage(a *App, status *tsutil.IPNStatus, peer tailcfg.NodeView) *PeerPage {
@@ -149,10 +173,12 @@ func (page *PeerPage) init(a *App, status *tsutil.IPNStatus, peer tailcfg.NodeVi
 	setPlaceholder(page.AdvertisedRoutesList, locale.Get("No advertised routes."))
 
 	sw := rowSwitch(page.ExitNodeRow)
+	page.exitSwitch = cachedSwitch{sw: sw}
 	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
 		if s == sw.GetState() {
 			return false
 		}
+		page.exitSwitch.dirty = true
 
 		if s {
 			err := tsutil.AdvertiseExitNode(context.TODO(), false)
@@ -190,7 +216,15 @@ func (page *PeerPage) Dispose() {
 
 func (page *PeerPage) Bind(stackPage *adw.ViewStackPage) {
 	page.stackPage = stackPage
-	page.updateIcon()
+	if page.ipn.init {
+		stackPage.SetTitle(page.ipn.stackTitle)
+		stackPage.SetNeedsAttention(page.ipn.exitNode)
+	}
+	if page.iconName != "" {
+		stackPage.SetIconName(page.iconName)
+	} else {
+		page.updateIcon()
+	}
 }
 
 func (page *PeerPage) updateIcon() {
@@ -202,7 +236,10 @@ func (page *PeerPage) updateIcon() {
 	theme := gtk.IconThemeGetForDisplay(display)
 	display.Unref()
 	defer theme.Unref()
-	page.stackPage.SetIconName(gutil.FirstIconName(theme, *page.iconNames...))
+	page.iconName = gutil.FirstIconName(theme, *page.iconNames...)
+	if page.stackPage != nil {
+		page.stackPage.SetIconName(page.iconName)
+	}
 }
 
 func (page *PeerPage) Update(s tsutil.Status) bool {
@@ -220,56 +257,119 @@ func (page *PeerPage) updateIPN(status *tsutil.IPNStatus) bool {
 		return false
 	}
 
-	page.peer = status.Peers[page.peer.StableID()]
-	if !page.peer.Valid() || tsutil.IsShareeNode(page.peer) {
+	peer := status.Peers[page.peer.StableID()]
+	if !peer.Valid() || tsutil.IsShareeNode(peer) {
 		return false
 	}
 
-	page.sendFileAction.SetEnabled(status.FileTargets.Contains(page.peer.StableID()))
+	c := &page.ipn
+	samePeer := c.init && peer == page.peer
+	page.peer = peer
 
-	online := page.peer.Online().Get()
-	exitNodeOption := peerIsExitNodeOption(page.peer)
-	exitNode := page.peer.Equal(status.ExitNode())
+	sendFile := status.FileTargets.Contains(peer.StableID())
+	exitNode := peer == status.ExitNode()
+	if samePeer && c.sendFile == sendFile && c.exitNode == exitNode && !page.exitSwitch.dirty {
+		return true
+	}
 
-	page.stackPage.SetTitle(peerName(page.peer))
+	if !c.init || c.sendFile != sendFile {
+		page.sendFileAction.SetEnabled(sendFile)
+		c.sendFile = sendFile
+	}
+
+	online := c.online
+	exitNodeOption := c.exitNodeOption
+	if !samePeer {
+		online = peer.Online().Get()
+		exitNodeOption = peerIsExitNodeOption(peer)
+	}
+
 	if iconNames := peerIconNames(online, exitNodeOption, exitNode); iconNames != page.iconNames {
 		page.iconNames = iconNames
 		page.updateIcon()
 	}
-	page.stackPage.SetNeedsAttention(exitNode)
+	if !c.init || c.exitNode != exitNode {
+		if page.stackPage != nil {
+			page.stackPage.SetNeedsAttention(exitNode)
+		}
+		c.exitNode = exitNode
+	}
+	page.exitSwitch.set(exitNode)
 
-	page.Page.SetTitle(page.peer.Hostinfo().Hostname())
-	page.Page.SetDescription(page.peer.Name())
-
-	page.ExitNodeRow.SetVisible(exitNodeOption)
-	setSwitch(page.ExitNodeRow, exitNode)
-	page.Created.SetText(formatTime(page.peer.Created()))
-	page.LastSeen.SetText(formatTime(page.peer.LastSeen().Get()))
-	page.LastSeenRow.SetVisible(!online)
-	page.Online.SetFromGicon(boolIcon(online))
-
-	routes := func(yield func(netip.Prefix) bool) {
-		for _, r := range page.peer.PrimaryRoutes().All() {
-			if r.Bits() == 0 {
-				continue
+	if !samePeer {
+		if stackTitle := peerName(peer); !c.init || c.stackTitle != stackTitle {
+			if page.stackPage != nil {
+				page.stackPage.SetTitle(stackTitle)
 			}
-			if !yield(r) {
-				return
+			c.stackTitle = stackTitle
+		}
+		if hostname := peer.Hostinfo().Hostname(); !c.init || c.hostname != hostname {
+			page.Page.SetTitle(hostname)
+			c.hostname = hostname
+		}
+		if fqdn := peer.Name(); !c.init || c.fqdn != fqdn {
+			page.Page.SetDescription(fqdn)
+			c.fqdn = fqdn
+		}
+		if !c.init || c.exitNodeOption != exitNodeOption {
+			page.ExitNodeRow.SetVisible(exitNodeOption)
+			c.exitNodeOption = exitNodeOption
+		}
+		if created := peer.Created(); !c.init || !c.created.Equal(created) {
+			page.Created.SetText(formatTime(created))
+			c.created = created
+		}
+		if lastSeen := peer.LastSeen().Get(); !c.init || !c.lastSeen.Equal(lastSeen) {
+			page.LastSeen.SetText(formatTime(lastSeen))
+			c.lastSeen = lastSeen
+		}
+		if !c.init || c.online != online {
+			page.LastSeenRow.SetVisible(!online)
+			page.Online.SetFromGicon(boolIcon(online))
+			c.online = online
+		}
+
+		var addrs []netip.Addr
+		if pa := peer.Addresses(); pa.Len() > 0 {
+			addrs = make([]netip.Addr, 0, pa.Len())
+			for _, p := range pa.All() {
+				addrs = append(addrs, p.Addr())
 			}
 		}
+		page.addrModel.Set(addrs)
+
+		var routes []netip.Prefix
+		if pr := peer.PrimaryRoutes(); pr.Len() > 0 {
+			routes = make([]netip.Prefix, 0, pr.Len())
+			for _, r := range pr.All() {
+				if r.Bits() != 0 {
+					routes = append(routes, r)
+				}
+			}
+		}
+		page.routeModel.Set(routes)
 	}
 
-	page.addrModel.Set(slices.Collect(xiter.Map(xiter.V2(page.peer.Addresses().All()), netip.Prefix.Addr)))
-	page.routeModel.Set(slices.Collect(routes))
-
+	c.init = true
 	return true
 }
 
 func (page *PeerPage) updateEngine(status *tsutil.EngineStatus) {
 	peer := status.LivePeers[page.peer.Key()]
-	page.RxBytes.SetText(strconv.FormatInt(peer.RxBytes, 10))
-	page.TxBytes.SetText(strconv.FormatInt(peer.TxBytes, 10))
-	page.LastHandshake.SetText(formatTime(peer.LastHandshake))
+	c := &page.engine
+	if !c.init || c.rxBytes != peer.RxBytes {
+		page.RxBytes.SetText(strconv.FormatInt(peer.RxBytes, 10))
+		c.rxBytes = peer.RxBytes
+	}
+	if !c.init || c.txBytes != peer.TxBytes {
+		page.TxBytes.SetText(strconv.FormatInt(peer.TxBytes, 10))
+		c.txBytes = peer.TxBytes
+	}
+	if !c.init || !c.lastHandshake.Equal(peer.LastHandshake) {
+		page.LastHandshake.SetText(formatTime(peer.LastHandshake))
+		c.lastHandshake = peer.LastHandshake
+	}
+	c.init = true
 }
 
 func peerName(peer tailcfg.NodeView) string {

@@ -19,7 +19,7 @@
 EXTENDS Naturals, Sequences
 
 CONSTANTS
-  MaxToggles, MaxLogins, MaxDrops, MaxEngine, MaxFiles,
+  MaxToggles, MaxLogins, MaxDrops, MaxEngine, MaxFiles, MaxRemovals,
   OfflineClearsEngine,     \* app: showIPN sets a.engine = nil when !online
   OfflineClearsWaiting,    \* app: showIPN sets a.waiting = nil when !online
   OfflineIgnoresEngine,    \* app: EngineStatus case returns if !a.online
@@ -37,27 +37,27 @@ STATES == {"NoState", "NeedsLogin", "Stopped", "Running"}
 VARIABLES
   daemonUp,     \* tailscaled is reachable
   dState,       \* tailscaled's IPN state, when daemonUp
-  dBrowse,      \* tailscaled has a valid auth URL (ll:4708-4714)
+  dBrowse,      \* tailscaled has a valid auth URL (ll:5021-5027)
   busConn,      \* watchOnce has a live bus connection (bus:165)
   pending,      \* status waiting to be published, or [ok |-> FALSE]
   holds,        \* SetRunning hold count (bus:86, bus:109-110)
   resend,       \* resend request queued (bus:52, bus:307-310)
   latest,       \* last status passed to New (bus:34)
-  mainQ,        \* IdleAdd queue (app:823, gutil:62)
-  online,       \* App.online (app:42, app:258-260)
-  engine,       \* App.engine is set (app:54)
-  winEngine,    \* MainWindow.engine is set (win:71, win:306)
-  waiting,      \* App.waiting is set (app:59)
+  mainQ,        \* IdleAdd queue (app:826, gutil:62)
+  online,       \* App.online (app:41, app:260-262)
+  engine,       \* App.engine is set (app:53)
+  winEngine,    \* MainWindow.engine is set (win:73, win:312)
+  waiting,      \* App.waiting is set (app:58)
   appState,     \* last IPN state shown by showIPN
-  switchOn,     \* the window's status switch (win:348-352)
+  switchOn,     \* the window's status switch (win:354-358)
   needsAuthUI,  \* OfflinePage.NeedsAuthGroup (off:39)
-  prompt,       \* the "Login Required" confirmation is showing (app:383)
+  prompt,       \* the "Login Required" confirmation is showing (app:385)
   runPc,        \* SetRunning: idle, held, releasing
   runUp,        \* the SetRunning direction
   runFail,      \* this SetRunning call returns an error
   loginPc,      \* idle, started, waiting, opened, failed
   nextReady,    \* a status was published after Next subscribed (bus:259-272)
-  awaitingURL,  \* StartLogin asked control for an auth URL (ll:4728)
+  awaitingURL,  \* StartLogin asked control for an auth URL (ll:5041)
   sawURL,       \* this login attempt's URL was published
   opened,       \* this login attempt opened the URL
   lastUpAuth,   \* the last "go up" attempt saw NeedsLogin
@@ -79,7 +79,7 @@ None == [ok |-> FALSE, state |-> "NoState", browse |-> FALSE]
 St(state, browse) == [ok |-> TRUE, state |-> state, browse |-> browse]
 
 OnlineOf(state) == state = "Running"
-NeedsAuthOf(state) == state = "NeedsLogin"   \* poll:193-194
+NeedsAuthOf(state) == state = "NeedsLogin"   \* poll:204-205
 
 Init ==
   /\ daemonUp = TRUE
@@ -115,11 +115,11 @@ Init ==
   /\ lastUpDone = FALSE
   /\ downNoted = TRUE
   /\ budget = [toggles |-> 0, logins |-> 0, drops |-> 0,
-               engine |-> 0, files |-> 0, fails |-> 0]
+               engine |-> 0, files |-> 0, fails |-> 0, removals |-> 0]
 
 \* ---------------- App / window (main thread) ----------------
 
-\* app:256-288, win:301-325, off:37-42, win:348-352.
+\* app:258-290, win:307-331, off:37-42, win:354-358.
 ShowIPN(s) ==
   /\ online' = OnlineOf(s.state)
   /\ appState' = s.state
@@ -139,7 +139,7 @@ ApplyEngine ==
 
 \* ---------------- Bus ----------------
 
-\* bus:119-126. New does IdleAdd(a.update) (app:823-825). fire(changePublished)
+\* bus:119-126. New does IdleAdd(a.update) (app:826-828). fire(changePublished)
 \* happens after New, so Next unblocks on this publish (bus:259-272).
 BusPublishes ==
   /\ pending.ok
@@ -174,7 +174,7 @@ BusResends ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
-\* app:124-192.
+\* app:124-194.
 AppUpdates ==
   /\ ~AtomicUI
   /\ mainQ # <<>>
@@ -214,8 +214,8 @@ StartHold(up, fail) ==
   /\ lastUpPrompt' = FALSE
   /\ lastUpDone' = FALSE
 
-\* app:376-405, win:730-753, tray OnConnToggle -> app:419-436.
-\* The switch moves first (win:115-120). setRunning reads Latest (app:378).
+\* app:378-407, win:770-793, tray OnConnToggle -> app:421-438.
+\* The switch moves first (win:117-122). setRunning reads Latest (app:380).
 UserToggles ==
   /\ runPc = "idle"
   /\ loginPc \in {"idle", "opened", "failed"}
@@ -224,8 +224,8 @@ UserToggles ==
   /\ budget.toggles < MaxToggles
   /\ LET up == ~OnlineOf(latest.state) IN
        \/ /\ up /\ NeedsAuthOf(latest.state) /\ NeedsAuthPrompts
-          /\ prompt' = TRUE            \* app:383-394
-          /\ switchOn' = FALSE         \* !sent reverts the switch (win:747-748)
+          /\ prompt' = TRUE            \* app:385-396
+          /\ switchOn' = FALSE         \* !sent reverts the switch (win:787-788)
           /\ lastUpAuth' = TRUE
           /\ lastUpRan' = FALSE
           /\ lastUpPrompt' = TRUE
@@ -248,7 +248,7 @@ UserToggles ==
                          appState, needsAuthUI, prompt, loginPc, nextReady,
                          awaitingURL, sawURL, opened, downNoted>>
 
-\* The CLI call, bus:315-326 / tc:48-55, then the unbuffered holds <- -1
+\* The CLI call, bus:315-326 / tc:50-57, then the unbuffered holds <- -1
 \* (bus:301-304), which Run applies before SetRunning queues a resend.
 SetRunningFinishes ==
   /\ runPc = "held"
@@ -280,9 +280,9 @@ SetRunningQueuesResend ==
 
 \* ---------------- Login ----------------
 
-\* StartLoginInteractive (ll:4699-4730, tc:440-441, lapi:1071). When a valid
+\* StartLoginInteractive (ll:5012-5043, tc:466-467, lapi:1071). When a valid
 \* auth URL already exists, popBrowserAuthNowLocked sends BrowseToURL under
-\* b.mu before the RPC returns (ll:4725-4726, ll:4355-4368).
+\* b.mu before the RPC returns (ll:5038-5039, ll:4664-4677).
 PopOrRequestURL ==
   IF dBrowse
   THEN /\ awaitingURL' = FALSE
@@ -304,7 +304,7 @@ BeginLogin ==
   /\ PopOrRequestURL
   /\ loginPc' = IF LoginWaitsAfterStart THEN "started" ELSE "waiting"
 
-\* app:608-639, bus:267-281. WaitBrowseURL takes a cursor, then StartLogin.
+\* app:610-641, bus:267-281. WaitBrowseURL takes a cursor, then StartLogin.
 LoginStarts ==
   /\ ~prompt
   /\ BeginLogin
@@ -313,7 +313,7 @@ LoginStarts ==
                  needsAuthUI, prompt, runPc, runUp, runFail, lastUpAuth,
                  lastUpRan, lastUpPrompt, lastUpDone, downNoted>>
 
-\* app:389-391: the confirmation's Accept calls ActivateAction("login").
+\* app:391-393: the confirmation's Accept calls ActivateAction("login").
 UserConfirmsLogin ==
   /\ prompt
   /\ prompt' = FALSE
@@ -344,7 +344,7 @@ LoginSubscribes ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
-\* bus:259-272, app:643-645. Next returns latest after a publish that
+\* bus:259-272, app:645-647. Next returns latest after a publish that
 \* happened after it subscribed.
 LoginSeesStatus ==
   /\ loginPc = "waiting"
@@ -362,7 +362,7 @@ LoginSeesStatus ==
                  awaitingURL, sawURL, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget>>
 
-\* app:608, app:639-641: the 10s context times out waiting for Next.
+\* app:610, app:641-643: the 10s context times out waiting for Next.
 \* Enabled only when nothing still in flight would unblock Next.
 LoginTimesOut ==
   /\ loginPc = "waiting"
@@ -376,7 +376,7 @@ LoginTimesOut ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
-\* ll:4728: control returns an auth URL after cc.Login.
+\* ll:5041: control returns an auth URL after cc.Login.
 DaemonOffersURL ==
   /\ awaitingURL
   /\ daemonUp
@@ -389,6 +389,28 @@ DaemonOffersURL ==
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget>>
+
+\* ll:1954-1957, ll:7278-7284: control says this node was deleted while
+\* Tailscale wants to run, and tailscaled moves from Running to NeedsLogin
+\* (new in v1.106.0) and notifies its state. Modeled only while SetRunning
+\* and login are idle, like a drop.
+ControlRemovesNode ==
+  /\ daemonUp
+  /\ busConn
+  /\ dState = "Running"
+  /\ runPc = "idle"
+  /\ loginPc \in {"idle", "opened", "failed"}
+  /\ ~prompt
+  /\ budget.removals < MaxRemovals
+  /\ dState' = "NeedsLogin"
+  /\ dBrowse' = FALSE
+  /\ pending' = St("NeedsLogin", FALSE)
+  /\ budget' = [budget EXCEPT !.removals = @ + 1]
+  /\ UNCHANGED <<daemonUp, busConn, holds, resend, latest, mainQ,
+                 online, engine, winEngine, waiting, appState, switchOn,
+                 needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
+                 awaitingURL, sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
+                 lastUpDone, downNoted>>
 
 \* ---------------- Daemon drop and reconnect ----------------
 
@@ -464,7 +486,7 @@ EngineArrives ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted>>
 
-\* files:266-275: Files pushes only while Bus.latest is online.
+\* files:357-388: Files pushes only while Bus.latest is online.
 FileArrives ==
   /\ busConn
   /\ (~FilesGatedOnline \/ (latest.ok /\ OnlineOf(latest.state)))
@@ -509,6 +531,7 @@ Next ==
   \/ LoginSeesStatus
   \/ LoginTimesOut
   \/ DaemonOffersURL
+  \/ ControlRemovesNode
   \/ BusPublishes
   \/ BusResends
   \/ AppUpdates

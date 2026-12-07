@@ -77,7 +77,7 @@ A new caller of `tsutil.ExitNode` with an empty ID, or a new path that turns exi
 
 ## Where the model comes from
 
-Each LocalAPI call is one step, because tailscaled serves it under its backend lock. Comments in the model give the file and line of each step. `tc:` lines are in `internal/tsutil/client.go`. `ll:` and `api:` lines are in tailscale.com's `ipn/ipnlocal/local.go` and `ipn/localapi/localapi.go` at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
+Each LocalAPI call is one step, because tailscaled serves it under its backend lock. Comments in the model give the file and line of each step. `tc:` lines are in `internal/tsutil/client.go`. `ll:` and `api:` lines are in tailscale.com's `ipn/ipnlocal/local.go` and `ipn/localapi/localapi.go`, and `ipn/prefs.go` is named in full, at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
 
 | Model action | Code |
 |---|---|
@@ -142,7 +142,7 @@ Fixing it needs Trayscale to record the last node it saw in use instead of relyi
 
 ## Coverage
 
-Sync commit: `ea8b5b7`
+Sync commit: `d450f94`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

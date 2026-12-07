@@ -35,7 +35,7 @@ Pages == {"peer", "mullvad", "self"}
 
 VARIABLES
   auto,       \* prefs.AutoExitNode is set ("any")
-  eid,        \* prefs.ExitNodeID: "", a node, or "U" for unresolvedExitNodeID "auto:any" (ll:9192)
+  eid,        \* prefs.ExitNodeID: "", a node, or "U" for ipn.UnresolvedExitNodeID "auto:any" (ipn/prefs.go:1201)
   prior,      \* prefs.InternalExitNodePrior: "", a node, or "A" for "auto:any"
   sugg,       \* b.lastSuggestedExitNode, "none" when zero
   setting,    \* the exit-node-selection GSettings key
@@ -49,11 +49,11 @@ vars == <<auto, eid, prior, sugg, setting, lastUsed, req, clicks, otherSince, bu
 
 Used(e) == IF e \in Nodes THEN e ELSE lastUsed
 
-\* resolveAutoExitNodeLocked, ll:2846-2885
+\* resolveAutoExitNodeLocked, ll:3023-3062
 Resolve(e) ==
-  IF sugg # "none" THEN sugg                      \* ll:2867-2869
-  ELSE IF e \in Nodes THEN e                      \* ll:2870-2873 isAllowedAutoExitNodeID
-  ELSE "U"                                        \* ll:2874-2879
+  IF sugg # "none" THEN sugg                      \* ll:3044-3046
+  ELSE IF e \in Nodes THEN e                      \* ll:3047-3050 isAllowedAutoExitNodeID
+  ELSE "U"                                        \* ll:3051-3056
 
 Init ==
   /\ auto = FALSE /\ eid = "" /\ prior = ""
@@ -70,16 +70,16 @@ Go(pc) == req' = [req EXCEPT !.pc = pc]
 GoId(pc, id) == req' = [req EXCEPT !.pc = pc, !.id = id]
 Fail == req' = [req EXCEPT !.pc = "done", !.failed = TRUE]
 
-\* SetUseExitNodeEnabled(false), ll:5152-5199
+\* SetUseExitNodeEnabled(false), ll:5472-5519
 DisableInTailscale ==
-  IF eid = "" THEN UNCHANGED <<auto, eid, prior>>               \* ll:5164-5167
-  ELSE /\ prior' = IF auto THEN "A" ELSE eid                    \* ll:5191-5196
+  IF eid = "" THEN UNCHANGED <<auto, eid, prior>>               \* ll:5484-5487
+  ELSE /\ prior' = IF auto THEN "A" ELSE eid                    \* ll:5511-5516
        /\ eid' = "" /\ auto' = FALSE
 
 \* ---------------- The user and the network ----------------
 
-\* The menu's use_exit_node action (app:531-544) or the tray's OnExitToggle
-\* (app:675-713) asks for the opposite of ExitNodeActive (poll:197-199).
+\* The menu's use_exit_node action (app:537-550) or the tray's OnExitToggle
+\* (app:670-708) asks for the opposite of ExitNodeActive (poll:208-210).
 \* want is the setting the user chose, sel what the code passes on.
 Click ==
   /\ clicks < MaxClicks
@@ -105,9 +105,9 @@ ChangeSetting ==
   /\ budget' = [budget EXCEPT !.setting = @ - 1]
   /\ UNCHANGED <<auto, eid, prior, sugg, lastUsed, req, clicks, otherSince>>
 
-\* A peer or Mullvad page's switch turned on: ExitNode(n) (tc:62-92) with
+\* A peer or Mullvad page's switch turned on: ExitNode(n) (tc:64-94) with
 \* AutoExitNodeSet, so the prior stays. adjustEditPrefsLocked empties the
-\* pick while the daemon still holds the unresolved placeholder (ll:5342-5346).
+\* pick while the daemon still holds the unresolved placeholder (ll:5662-5666).
 PickOnPage ==
   /\ budget.other > 0
   /\ \E n \in Nodes :
@@ -119,13 +119,13 @@ PickOnPage ==
   /\ otherSince' = TRUE
   /\ UNCHANGED <<prior, sugg, setting, req, clicks>>
 
-\* A peer or Mullvad page's switch turned off (peer:151-177, mv:387-412), only
-\* shown on for the node in use, or Advertise exit node turned on (self:128-136).
+\* A peer or Mullvad page's switch turned off (peer:175-203, mv:462-488), only
+\* shown on for the node in use, or Advertise exit node turned on (self:146-154).
 \* With the fact, the page calls DisableExitNode: pinAutoExitNode then
 \* SetUseExitNodeEnabled(false), composed into one step because the main
 \* thread runs the handler and auto is off between the two calls. Without it,
 \* the page calls ExitNode(""), and an empty ExitNodeID makes
-\* adjustEditPrefsLocked zero the prior (ll:5336-5340) even when no exit node
+\* adjustEditPrefsLocked zero the prior (ll:5656-5660) even when no exit node
 \* was in use.
 OffOnPage ==
   /\ budget.other > 0
@@ -145,7 +145,7 @@ OffOnPage ==
   /\ UNCHANGED <<sugg, setting, lastUsed, req, clicks>>
 
 \* A netmap brings a new suggestion: suggestExitNodeLocked, then
-\* refreshExitNodeLocked under the same lock (ll:2145-2155).
+\* refreshExitNodeLocked under the same lock (ll:2226-2238).
 \* Without OffWhileWaiting, no suggestion lands between a toggle's decision
 \* not to pin and its disable, since that is the same turning off while
 \* Recommended has no node.
@@ -162,7 +162,7 @@ NewSuggestion ==
 
 \* ---------------- One toggle, one LocalAPI call per step ----------------
 
-\* Recommended: useAutoExitNode (tc:193-202), then setPrefsLocked resolves it.
+\* Recommended: useAutoExitNode (tc:195-204), then setPrefsLocked resolves it.
 UseAutoExitNode ==
   /\ req.pc = "rAuto"
   /\ auto' = TRUE
@@ -171,29 +171,29 @@ UseAutoExitNode ==
   /\ Go("done")
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* Previous: localClient.SetUseExitNode(true) (tc:140) -> SetUseExitNodeEnabled.
+\* Previous: localClient.SetUseExitNode(true) (tc:142) -> SetUseExitNodeEnabled.
 EnableExitNode ==
   /\ req.pc = "pEnable"
   /\ LET next == IF PreviousPinsRestoredAuto THEN "kRead" ELSE "done" IN
-     IF eid # "" THEN                                           \* ll:5160-5163 already on
+     IF eid # "" THEN                                           \* ll:5480-5483 already on
         /\ Go(next)
         /\ UNCHANGED <<auto, eid, lastUsed>>
-     ELSE IF prior = "" THEN                                    \* ll:5170-5175 error
-        /\ Go("fSuggest")                                       \* tc:141-146
+     ELSE IF prior = "" THEN                                    \* ll:5490-5495 error
+        /\ Go("fSuggest")                                       \* tc:143-148
         /\ UNCHANGED <<auto, eid, lastUsed>>
-     ELSE IF prior = "A" THEN                                   \* ll:5178-5185
+     ELSE IF prior = "A" THEN                                   \* ll:5498-5505
         /\ auto' = TRUE
         /\ eid' = Resolve("U")
         /\ lastUsed' = Used(Resolve("U"))
         /\ Go(next)
-     ELSE                                                       \* ll:5179-5180, adjust ll:5348-5353
+     ELSE                                                       \* ll:5499-5500, adjust ll:5668-5673
         /\ auto' = FALSE /\ eid' = prior
         /\ lastUsed' = prior
         /\ Go(next)
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* useSuggestedExitNode -> suggestExitNode (tc:209-227). tailscaled answers an
-\* empty ID, not an error, when it has nothing to recommend (api:1826-1881).
+\* useSuggestedExitNode -> suggestExitNode (tc:211-229). tailscaled answers an
+\* empty ID, not an error, when it has nothing to recommend (api:1845-1900).
 FallbackSuggest ==
   /\ req.pc = "fSuggest"
   /\ IF sugg # "none" THEN GoId("fPin", sugg)
@@ -201,25 +201,25 @@ FallbackSuggest ==
      ELSE GoId("fPin", "")
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* ExitNode(id) (tc:62-92). An empty ID clears the exit node, and
-\* adjustEditPrefsLocked zeroes the prior with it (ll:5336-5340).
+\* ExitNode(id) (tc:64-94). An empty ID clears the exit node, and
+\* adjustEditPrefsLocked zeroes the prior with it (ll:5656-5660).
 FallbackPin ==
   /\ req.pc = "fPin"
-  /\ eid' = (IF eid = "U" THEN "" ELSE req.id) /\ auto' = FALSE \* ll:5342-5346
+  /\ eid' = (IF eid = "U" THEN "" ELSE req.id) /\ auto' = FALSE \* ll:5662-5666
   /\ prior' = IF req.id = "" THEN "" ELSE prior
   /\ lastUsed' = Used(IF eid = "U" THEN "" ELSE req.id)
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* keepPreviousExitNode reads prefs (tc:234-237).
+\* keepPreviousExitNode reads prefs (tc:236-239).
 KeepReadPrefs ==
   /\ req.pc = "kRead"
-  /\ IF ~auto THEN Go("done")                                   \* tc:238-240
-     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")              \* tc:244
+  /\ IF ~auto THEN Go("done")                                   \* tc:240-242
+     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")              \* tc:246
      ELSE GoId("kPin", eid)
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* suggestExitNode inside keepPreviousExitNode (tc:245-250).
+\* suggestExitNode inside keepPreviousExitNode (tc:247-252).
 KeepSuggest ==
   /\ req.pc = "kSuggest"
   /\ IF sugg # "none" THEN GoId("kPin", sugg)
@@ -228,9 +228,9 @@ KeepSuggest ==
      ELSE Fail
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* The pin's EditPrefs (tc:253-258). adjustEditPrefsLocked empties it while
-\* the daemon still holds the placeholder (ll:5342-5346), and an empty
-\* ExitNodeID zeroes the prior (ll:5336-5340).
+\* The pin's EditPrefs (tc:255-260). adjustEditPrefsLocked empties it while
+\* the daemon still holds the placeholder (ll:5662-5666), and an empty
+\* ExitNodeID zeroes the prior (ll:5656-5660).
 KeepPin ==
   /\ req.pc = "kPin"
   /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN
@@ -241,14 +241,14 @@ KeepPin ==
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) after a failed pin (tc:249).
+\* localClient.SetUseExitNode(false) after a failed pin (tc:251).
 KeepUndo ==
   /\ req.pc = "kUndo"
   /\ DisableInTailscale
   /\ Fail
   /\ UNCHANGED <<sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* Off: DisableExitNode (tc:155-160) -> pinAutoExitNode reads prefs (tc:167-179).
+\* Off: DisableExitNode (tc:157-162) -> pinAutoExitNode reads prefs (tc:169-181).
 OffReadPrefs ==
   /\ req.pc = "oRead"
   /\ IF OffPinsAutoNode /\ auto /\ eid \in Nodes
@@ -256,17 +256,17 @@ OffReadPrefs ==
        ELSE Go("oOff")
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* pinAutoExitNode's EditPrefs (tc:181-189).
+\* pinAutoExitNode's EditPrefs (tc:183-191).
 OffPin ==
   /\ req.pc = "oPin"
-  /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN              \* ll:5342-5346
+  /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN              \* ll:5662-5666
        /\ eid' = e2
        /\ lastUsed' = Used(e2)
   /\ auto' = FALSE
   /\ Go("oOff")
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) (tc:159).
+\* localClient.SetUseExitNode(false) (tc:161).
 OffDisable ==
   /\ req.pc = "oOff"
   /\ DisableInTailscale

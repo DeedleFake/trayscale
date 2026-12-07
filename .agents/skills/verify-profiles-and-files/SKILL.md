@@ -105,7 +105,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `TraySwitchFailureNotifies` | a failed tray switch calling `a.notify(locale.Get("Switch account"), ...)` | `FailedTraySwitchNotifies` |
 | `DropDownSwitchOffMain` | the drop-down's `selected-item` handler calling `app.profiles.Switch` inside `go func()` | `MainThreadNeverWaits` |
 | `DeleteOffMain` | the self page's delete confirmation calling `a.files.Delete` inside `go func()` | `MainThreadNeverWaits` |
-| `SelfPageFillsFiles` | `SelfPage.init` calling `page.fileModel.Set(*a.waiting)` | `FilesSettle` |
+| `SelfPageFillsFiles` | `SelfPage.init` calling `page.fileModel.Set(a.waiting.Files)` and then setting `page.fileProf = a.waiting.Profile` | `FilesSettle` |
 | `NoticesFromArrivals` | `App.update`'s `FileStatus` case notifying only for a file whose name is in `status.Arrived`. FALSE gives the list diff against `a.waiting` that came before it | none in these bounds: `push` already compares with the last list |
 | `HoldGatesFiles` | `App.update`'s `FileStatus` case updating the window only `if a.win != nil && !a.hold.active()` | none: the settle properties don't look during a hold |
 | `HoldReplaysFiles` | `setSwitching(false)` calling `syncWindow`, which shows `*a.waiting` when it is not nil | none on its own: the stale-row findings are `NoStaleFilesShown` and `NoStaleFilesAfterHold`, from `syncWindow` skipping a nil `a.waiting` |
@@ -217,7 +217,7 @@ Each finding lists the shortest path TLC found, in code terms. All of them come 
 
 ## Coverage
 
-Sync commit: `379339c`
+Sync commit: `d450f94`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

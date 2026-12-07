@@ -97,13 +97,24 @@ func (s *IPNStatus) applyPeersChanged(peers []*tailcfg.Node) (added bool) {
 }
 
 func (s *IPNStatus) applyPeersRemoved(ids []tailcfg.NodeID) (removed bool) {
-	for _, id := range ids {
+	if len(ids) == 0 {
+		return false
+	}
+	if len(ids) == 1 {
+		id := ids[0]
 		for stableID, peer := range s.Peers {
 			if peer.ID() == id {
 				delete(s.Peers, stableID)
-				removed = true
-				break
+				return true
 			}
+		}
+		return false
+	}
+	drop := set.Of(ids...)
+	for stableID, peer := range s.Peers {
+		if drop.Contains(peer.ID()) {
+			delete(s.Peers, stableID)
+			removed = true
 		}
 	}
 	return removed

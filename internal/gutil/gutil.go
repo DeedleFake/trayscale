@@ -110,7 +110,8 @@ func IsA(obj gobject.Ptr, gtype types.GType) bool {
 	if p == 0 {
 		return false
 	}
-	return gobject.TypeIsA(instanceType(p), gtype)
+	it := instanceType(p)
+	return it == gtype || gobject.TypeIsA(it, gtype)
 }
 
 // TypeName returns the name of obj's runtime GType, or "nil".

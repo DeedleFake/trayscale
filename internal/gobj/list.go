@@ -140,8 +140,6 @@ func (l *List[T]) Set(values []T) {
 		l.store.Splice(0, n, nil, 0)
 		return
 	}
-	// l.entries is already strictly sorted and deduplicated by l.cmp,
-	// so an elementwise match means values needs no sort or store edit.
 	if l.equalEntries(values) {
 		return
 	}

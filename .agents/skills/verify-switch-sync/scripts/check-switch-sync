@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Model-checks .agents/skills/verify-switch-sync/model/SwitchSync.tla
+# with TLC. The model's guard constants are read from the code, so removing a
+# guard in the code turns its constant FALSE and the check shows what breaks.
+set -euo pipefail
+
+# The latest stable tla2tools.jar release. Upstream's v1.8.0 and rolling tags
+# are prereleases whose jar is replaced on each build, so a checksum of either
+# goes stale.
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+# The tailscale.com version whose daemon behavior the model describes.
+MODELED_TAILSCALE=v1.106.0
+
+PROPERTIES=(SwitchShowsPref NoCallFromUpdate)
+
+ONLY=
+if [[ ${1:-} == --only ]]; then
+  ONLY=${2:?usage: check-switch-sync [--only PROPERTY]}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-switch-sync"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
+
+die() { echo "error: $*" >&2; exit 2; }
+
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer (for example: mise exec java@temurin-21 -- $0)."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
+fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256. Delete it and rerun."
+
+ts=$(sed -n 's/^[[:space:]]*tailscale\.com \(v[^[:space:]]*\).*/\1/p' "$ROOT/go.mod" | head -n1)
+if [[ $ts != "$MODELED_TAILSCALE" ]]; then
+  echo "warning: go.mod has tailscale.com $ts, but the model describes $MODELED_TAILSCALE. Recheck the ll: references in the model against $ts, then update MODELED_TAILSCALE."
+fi
+
+# anchor FILE REGEX: TRUE when REGEX (Perl, /s) matches FILE.
+anchor() {
+  perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+# One regex per model constant. A FALSE means the guard is gone from the code,
+# or the code moved and the regex needs updating. SKILL.md says how to tell.
+SELF=internal/ui/selfpage.go
+PEER=internal/ui/peerpage.go
+MV=internal/ui/mullvadpage.go
+WID=internal/ui/widgets.go
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+# The start of each state-set handler, up to its same-state guard.
+GUARD='gutil\.Connect\(sw, sw\.ConnectStateSet, func\(_ gtk\.Switch, s bool\) bool \{\s*if s == sw\.GetState\(\) \{\s*return false\s*\}\s*'
+# The handler's error path, after the LocalAPI call.
+FLIP='if err != nil \{\s*slog\.Error\([^\n]*\)\s*sw\.SetActive\(!s\)\s*return true\s*\}\s*return true\s*\}\)'
+SET_BODY='func \(c \*cachedSwitch\) set\(v bool\) \{\s*if c\.init && c\.val == v && !c\.dirty \{\s*return\s*\}\s*'
+flag HandlerIgnoresSameState "$(all \
+  "$(anchor $SELF "$GUARD")" "$(anchor $PEER "$GUARD")" "$(anchor $MV "$GUARD")")"
+flag HandlerMarksDirty "$(all \
+  "$(anchor $SELF "${GUARD}cs\.dirty = true")" \
+  "$(anchor $PEER "${GUARD}page\.exitSwitch\.dirty = true")" \
+  "$(anchor $MV "${GUARD}node\.sw\.dirty = true")")"
+flag FailureFlipsBack "$(all \
+  "$(anchor $SELF "${GUARD}cs\.dirty = true\s*err := set\(s\)\s*$FLIP")" \
+  "$(anchor $PEER "${GUARD}page\.exitSwitch\.dirty = true(?:(?!\}\)\n).)*?$FLIP")" \
+  "$(anchor $MV "${GUARD}node\.sw\.dirty = true(?:(?!\}\)\n).)*?$FLIP")")"
+flag SetSkipsOnlyClean "$(anchor $WID "$SET_BODY")"
+flag SetStateFirst "$(anchor $WID 'func \(c \*cachedSwitch\) set\(v bool\) \{(?:(?!\n\}\n).)*?c\.sw\.SetState\(v\)\s*c\.sw\.SetActive\(v\)')"
+flag PeerSkipChecksDirty "$(anchor $PEER 'if samePeer [^\n]*&& !page\.exitSwitch\.dirty \{\s*return true\s*\}')"
+flag UpdatesCallSet "$(all \
+  "$(anchor $SELF 'page\.switches\[page\.AdvertiseExitNodeRow\]\.set\(status\.Prefs\.AdvertisesExitNode\(\)\)\s*page\.switches\[page\.AllowLANAccessRow\]\.set\(status\.Prefs\.ExitNodeAllowLANAccess\(\)\)\s*page\.switches\[page\.AcceptRoutesRow\]\.set\(status\.Prefs\.RouteAll\(\)\)\s*page\.switches\[page\.AcceptDNSRow\]\.set\(status\.Prefs\.CorpDNS\(\)\)')" \
+  "$(anchor $PEER '\n\tpage\.exitSwitch\.set\(exitNode\)\n')" \
+  "$(anchor $MV '\n\t\trow\.sw\.set\(exitNode\)\n')")"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/SwitchSync.tla" "$OUT/"
+
+# write_cfg NAME INVARIANTS...
+write_cfg() {
+  local name=$1; shift
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  MaxUser = 3"
+    echo "  MaxOther = 2"
+    echo "  MaxNotify = 1"
+    echo "  MaxFails = 1"
+    echo "  MaxDropped = 1"
+    for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; echo "  $k = ${!v}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+# run NAME INVARIANTS...: prints the violated invariant, "none", or
+# "tool-error".
+run() {
+  local name=$1; shift
+  write_cfg "$name" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning SwitchSync.tla) >"$OUT/$name.out" 2>&1 || true
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+expected=("${PROPERTIES[@]}")
+[[ -n $ONLY ]] && expected=("$ONLY")
+
+status=0
+start=$SECONDS
+result=$(run main "${expected[@]}")
+case $result in
+  none) echo "PASS  ${expected[*]}" ;;
+  tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+  *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
+esac
+echo "model checked in $((SECONDS - start))s"
+
+# Coverage drift: covered code changed since the sync commit in SKILL.md.
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+else
+  echo "warning: sync commit '$sync' from SKILL.md is not in this clone; cannot check coverage drift."
+fi
+
+exit $status

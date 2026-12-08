@@ -16,7 +16,8 @@ update() {
 	echo "Updating $dir"
 	(
 		cd "$dir"
-		go get -u
+		go get -u ./...
+		go get -u tool
 		go get gvisor.dev/gvisor@go
 		go mod tidy
 		go list -m gvisor.dev/gvisor

@@ -37,7 +37,7 @@ STATES == {"NoState", "NeedsLogin", "Stopped", "Running"}
 VARIABLES
   daemonUp,     \* tailscaled is reachable
   dState,       \* tailscaled's IPN state, when daemonUp
-  dBrowse,      \* tailscaled has a valid auth URL (ll:5021-5027)
+  dBrowse,      \* tailscaled has a valid auth URL (ll:5023-5029)
   busConn,      \* watchOnce has a live bus connection (bus:165)
   pending,      \* status waiting to be published, or [ok |-> FALSE]
   holds,        \* SetRunning hold count (bus:86, bus:109-110)
@@ -57,7 +57,7 @@ VARIABLES
   runFail,      \* this SetRunning call returns an error
   loginPc,      \* idle, started, waiting, opened, failed
   nextReady,    \* a status was published after Next subscribed (bus:259-272)
-  awaitingURL,  \* StartLogin asked control for an auth URL (ll:5041)
+  awaitingURL,  \* StartLogin asked control for an auth URL (ll:5043)
   sawURL,       \* this login attempt's URL was published
   opened,       \* this login attempt opened the URL
   lastUpAuth,   \* the last "go up" attempt saw NeedsLogin
@@ -280,9 +280,9 @@ SetRunningQueuesResend ==
 
 \* ---------------- Login ----------------
 
-\* StartLoginInteractive (ll:5012-5043, tc:466-467, lapi:1071). When a valid
+\* StartLoginInteractive (ll:5014-5045, tc:466-467, lapi:1071). When a valid
 \* auth URL already exists, popBrowserAuthNowLocked sends BrowseToURL under
-\* b.mu before the RPC returns (ll:5038-5039, ll:4664-4677).
+\* b.mu before the RPC returns (ll:5040-5041, ll:4666-4679).
 PopOrRequestURL ==
   IF dBrowse
   THEN /\ awaitingURL' = FALSE
@@ -376,7 +376,7 @@ LoginTimesOut ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
-\* ll:5041: control returns an auth URL after cc.Login.
+\* ll:5043: control returns an auth URL after cc.Login.
 DaemonOffersURL ==
   /\ awaitingURL
   /\ daemonUp
@@ -390,7 +390,7 @@ DaemonOffersURL ==
                  sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget>>
 
-\* ll:1954-1957, ll:7278-7284: control says this node was deleted while
+\* ll:1956-1959, ll:7294-7300: control says this node was deleted while
 \* Tailscale wants to run, and tailscaled moves from Running to NeedsLogin
 \* (new in v1.106.0) and notifies its state. Modeled only while SetRunning
 \* and login are idle, like a drop.

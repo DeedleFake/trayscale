@@ -159,7 +159,7 @@ Tailscale's side, at `MODELED_TAILSCALE`:
 
 - `SwitchProfile` runs under `b.mu`. `resetForProfileChangeLocked` moves the Taildrop manager to the new login (`onChangeProfile`) and enters `NoState` before `startLocked`. So the switch, the new file directory, and the `NoState` notify are one step.
 - After a switch the bus reports `NoState`, `Starting`, and `Running`, about 250ms apart, with `WantRunning` set throughout (seen on tsharness with tailscaled v1.104.4).
-- Taildrop keeps one directory per login (`fileRoot`, `td:204`), so each profile has its own waiting files. `DeleteWaitingFile` sends `DELETE /localapi/v0/files/<name>` (`client/local/local.go:844-847`), which `serveFiles` passes to `ext.DeleteFile(name)` (`feature/taildrop/localapi.go:454`), which deletes in the current manager's directory (`td:330-332`). There is no delete for a given profile, so a check before it can't close the window.
+- Taildrop keeps one directory per login (`fileRoot`, `td:204`), so each profile has its own waiting files. `DeleteWaitingFile` sends `DELETE /localapi/v0/files/<name>` (`client/local/local.go:844-847`), which `serveFiles` passes to `ext.DeleteFile(name)` (`feature/taildrop/localapi.go:454`), which deletes in the current manager's directory (`td:332-334`). There is no delete for a given profile, so a check before it can't close the window.
 - `PutFile` renames the file into place and then wakes `AwaitWaitingFiles`, which answers at once whenever any file is waiting. A profile switch doesn't wake it, and its deadline passing answers an empty list. `Rename` keeps the sent name unless a different file already has it. The bus's `IncomingFiles` and `FilesWaiting` are deprecated, so `Files` doesn't follow them.
 - Nothing reports a waiting file taken by another client, or a profile that isn't current being added or deleted. `waitingFiles` returns names and sizes only (`apitype.WaitingFile`, `client/tailscale/apitype/apitype.go:54-57`), and doesn't say which profile the list came from. `ipn.Notify` carries no profile ID either, so `Files` reads `profiles/current` around the list.
 
@@ -217,7 +217,7 @@ Each finding lists the shortest path TLC found, in code terms. All of them come 
 
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `6f7003a`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

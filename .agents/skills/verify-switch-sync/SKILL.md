@@ -98,7 +98,7 @@ GtkSwitch's side, read from `gtk/gtkswitch.c` at GTK 4.0.0 and 4.18.6 and confir
 
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `6f7003a`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

@@ -63,10 +63,10 @@ Init ==
 \* ---------------- The LocalAPI call in the handler ----------------
 
 \* Outcomes of the handler's call for s. "ok": tailscaled takes s, and
-\* notifies only if that changed its prefs (ll:5833-5835, ll:5962).
+\* notifies only if that changed its prefs (ll:5835-5837, ll:5964).
 \* "dropped": the call succeeds, but tailscaled keeps its value and
 \* notifies, as when a page pick lands while Recommended still holds the
-\* auto:any placeholder (ll:5662-5666). "fail": the call returns an error.
+\* auto:any placeholder (ll:5664-5668). "fail": the call returns an error.
 Outcomes == {"ok", "dropped", "fail"}
 
 Allowed(o) ==
@@ -186,7 +186,7 @@ AppUpdates ==
 \* ---------------- tailscaled and the bus ----------------
 
 \* Another client (the CLI, another Trayscale window's switch, the admin
-\* console) changes the value. Every prefs change notifies (ll:5962).
+\* console) changes the value. Every prefs change notifies (ll:5964).
 OtherClientChanges ==
   /\ budget.other < MaxOther
   /\ p' = ~p

@@ -90,16 +90,17 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | `LoginSeesStatus` | `Next` returning the latest published status; a non-empty `BrowseToURL` opens it. |
 | `LoginTimesOut` | The 10s context on `login` running out while nothing still in flight would unblock `Next`. |
 | `DaemonOffersURL` | Control sending an auth URL after `cc.Login`. |
+| `ControlRemovesNode` | Control reporting that this node was removed from the tailnet. tailscaled forgets the node and goes from `Running` to `NeedsLogin`, and notifies. |
 | `DaemonDrops`, `WatchReportsDown` | `watchOnce` failing, then `watch` sending a synthetic `NoState` with empty prefs, so a profile `switchHold` does not hold it. |
 | `DaemonReturns`, `WatchReconnects` | tailscaled is reachable again, `watchOnce` remakes the connection, and the initial state notify is published. |
 | `EngineArrives` | `NewEngine` → `IdleAdd`, not held. |
 | `FileArrives` | `Files.push`, only while `Bus.latest` is online. |
 
-The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, and `MaxFiles = 1`, and at most one failed `SetRunning`. A drop is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
+The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning`. A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
 
 ## Coverage
 
-Sync commit: `51b50aa`
+Sync commit: `0da34f0`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

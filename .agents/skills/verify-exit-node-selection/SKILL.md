@@ -77,7 +77,7 @@ A new caller of `tsutil.ExitNode` with an empty ID, or a new path that turns exi
 
 ## Where the model comes from
 
-Each LocalAPI call is one step, because tailscaled serves it under its backend lock. Comments in the model give the file and line of each step. `tc:` lines are in `internal/tsutil/client.go`. `ll:` and `api:` lines are in tailscale.com's `ipn/ipnlocal/local.go` and `ipn/localapi/localapi.go` at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
+Each LocalAPI call is one step, because tailscaled serves it under its backend lock. Comments in the model give the file and line of each step. `tc:` lines are in `internal/tsutil/client.go`. `ll:` and `api:` lines are in tailscale.com's `ipn/ipnlocal/local.go` and `ipn/localapi/localapi.go`, and `ipn/prefs.go` is named in full, at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
 
 | Model action | Code |
 |---|---|
@@ -118,7 +118,7 @@ Two ghost variables exist only to state properties. `lastUsed` is the last node 
 - Two toggles at once, for example the tray and the menu.
 - Other Tailscale clients, the CLI, and admin exit node policy. Turning exit node use off elsewhere while Recommended is on makes Tailscale remember Recommended, and Previous can't undo that.
 - Exit node prefs across profile switches, logins, tailscaled restarts, and a node leaving the netmap. During a profile switch hold, `App.update` skips `showIPN`, so the menu's `use_exit_node` state still shows the old profile. How Trayscale loads and shows profiles across a switch is checked by `/verify-profiles-and-files`.
-- What the UI shows about the exit node, including the tray's `Exit node` notification, which reads prefs once more after a turn on to name the node. The model stops at tailscaled's prefs.
+- What the UI shows about the exit node, including the tray's `Exit node` notification, which reads prefs once more after a turn on to name the node. The model stops at tailscaled's prefs. Whether the page switches show those prefs is checked by `/verify-switch-sync`.
 - Picking a node on a page while Recommended has no node. tailscaled drops the pick and turns exit node use off. The model includes that step, but no property covers it.
 
 ## Regression tests
@@ -142,7 +142,7 @@ Fixing it needs Trayscale to record the last node it saw in use instead of relyi
 
 ## Coverage
 
-Sync commit: `ea8b5b7`
+Sync commit: `0da34f0`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

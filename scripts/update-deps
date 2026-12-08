@@ -6,10 +6,20 @@ set -euo pipefail
 #
 # `go get -u` follows gvisor.dev/gvisor's default branch (`master`),
 # which is not usable with the normal Go toolchain (duplicate packages
-# under pkg/tcpip/stack and pkg/refs). This script re-pins gvisor to
-# the `go` branch afterwards, in both modules.
+# under pkg/tcpip/stack and pkg/refs). The `go` branch is the one built
+# with the normal toolchain, but its tip can still break tailscale.com's
+# wgengine/netstack. So after updating, this script pins gvisor in both
+# modules to the newest commit on the `go` branch's first-parent history
+# that builds both modules, and not older than the gvisor version that
+# other dependencies require.
+#
+# The `go` branch merges commits from `master`, so commits reachable from
+# it include `master` commits. Its first-parent history holds only the
+# `go` branch's own merge commits.
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+tsharness="$root/.agents/skills/drive-trayscale/scripts/tsharness"
+modules=("$root" "$tsharness")
 
 update() {
 	local dir=$1
@@ -18,11 +28,91 @@ update() {
 		cd "$dir"
 		go get -u ./...
 		go get -u tool
-		go get gvisor.dev/gvisor@go
 		go mod tidy
-		go list -m gvisor.dev/gvisor
 	)
 }
 
-update "$root"
-update "$root/.agents/skills/drive-trayscale/scripts/tsharness"
+# Newest gvisor version required by a dependency of either module.
+gvisor_floor() {
+	local dir
+	for dir in "${modules[@]}"; do
+		(cd "$dir" && go mod graph)
+	done | awk '
+		$2 ~ /^gvisor\.dev\/gvisor@/ &&
+		$1 !~ /^gvisor\.dev\/gvisor@/ &&
+		$1 !~ /^deedles\.dev\/trayscale(\/verify\/tsharness)?$/ {
+			sub(/^gvisor\.dev\/gvisor@/, "", $2)
+			print $2
+		}' | sort -uV | tail -n 1
+}
+
+# Pseudo-version timestamp of a commit in the gvisor clone.
+commit_time() {
+	TZ=UTC git -C "$gvisor_repo" log -1 --format='%cd' --date=format:'%Y%m%d%H%M%S' "$1"
+}
+
+pin() {
+	local dir=$1 sha=$2
+	(cd "$dir" && go get "gvisor.dev/gvisor@$sha" && go mod tidy)
+}
+
+# Builds both modules. On failure, prints the compiler errors from each
+# module that failed.
+builds() {
+	local dir ok=0
+	for dir in "${modules[@]}"; do
+		if ! (cd "$dir" && go build ./...) >"$tmp/build.log" 2>&1; then
+			echo "$dir:"
+			cat "$tmp/build.log"
+			ok=1
+		fi
+	done
+	return $ok
+}
+
+for dir in "${modules[@]}"; do
+	update "$dir"
+done
+
+floor=$(gvisor_floor)
+floor_time=$(sed -n 's/^v[0-9.]*-\([0-9]\{14\}\)-[0-9a-f]*$/\1/p' <<<"$floor")
+if [[ -z $floor_time ]]; then
+	echo "error: cannot find the gvisor version required by dependencies (got '$floor')" >&2
+	exit 1
+fi
+echo "Dependencies require gvisor.dev/gvisor $floor or newer"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+gvisor_repo="$tmp/gvisor"
+git clone -q --filter=blob:none --single-branch --branch go https://github.com/google/gvisor.git "$gvisor_repo"
+
+back=0
+while read -r sha; do
+	if [[ $(commit_time "$sha") < $floor_time ]]; then
+		echo "error: no gvisor commit on the go branch at or above $floor builds both modules" >&2
+		exit 1
+	fi
+
+	pinned=1
+	for dir in "${modules[@]}"; do
+		pin "$dir" "$sha" || pinned=0
+	done
+	if [[ $pinned == 0 ]]; then
+		echo "gvisor ${sha:0:12}: skipped, could not pin it in both modules"
+		back=$((back + 1))
+		continue
+	fi
+	if builds >"$tmp/errors.log"; then
+		for dir in "${modules[@]}"; do
+			echo "$dir: $(cd "$dir" && go list -m gvisor.dev/gvisor) ($back commits back from the go tip)"
+		done
+		exit 0
+	fi
+	echo "gvisor ${sha:0:12}: does not build"
+	sed 's/^/	/' "$tmp/errors.log"
+	back=$((back + 1))
+done < <(git -C "$gvisor_repo" rev-list --first-parent HEAD)
+
+echo "error: no gvisor commit on the go branch builds both modules" >&2
+exit 1

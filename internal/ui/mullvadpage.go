@@ -1,17 +1,15 @@
 package ui
 
 import (
-	"time"
-
 	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
 	"iter"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/gio"
@@ -22,7 +20,6 @@ import (
 	"deedles.dev/trayscale/internal/peersearch"
 	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/tailcfg"
-	"tailscale.com/util/set"
 )
 
 //go:embed mullvadpage.ui
@@ -45,16 +42,25 @@ type MullvadPage struct {
 	LocationList *gtk.ListBox
 	EmptyLabel   *gtk.Label
 
-	locations    map[string]*adw.ExpanderRow // Each holds a reference.
-	exitNodes    map[tailcfg.StableNodeID]*mullvadExitNodeRow
-	searchTokens []string
+	locations      map[string]*adw.ExpanderRow // Each holds a reference.
+	locsByPtr      map[uintptr]string
+	exitNodes      map[tailcfg.StableNodeID]*mullvadExitNodeRow
+	rowsByPtr      map[uintptr]*mullvadExitNodeRow
+	searchTokens   []string
+	updateGen      uint64
+	activeCountry  string
+	stackTitle     string
+	needsAttention bool
+	empty          bool
 }
 
 func NewMullvadPage(a *App, status *tsutil.IPNStatus) *MullvadPage {
 	page := mullvadPageClass.New()
 	page.app = a
 	page.locations = make(map[string]*adw.ExpanderRow)
+	page.locsByPtr = make(map[uintptr]string)
 	page.exitNodes = make(map[tailcfg.StableNodeID]*mullvadExitNodeRow)
+	page.rowsByPtr = make(map[uintptr]*mullvadExitNodeRow)
 
 	setSortFunc(page.LocationList, page.compareListRows)
 	setFilterFunc(page.LocationList, page.listRowVisible)
@@ -80,7 +86,7 @@ func (page *MullvadPage) searching() bool {
 }
 
 func (page *MullvadPage) listRowVisible(row *gtk.ListBoxRow) bool {
-	if node := page.exitNodes[tailcfg.StableNodeID(row.GetName())]; node != nil {
+	if node := page.rowsByPtr[row.GoPointer()]; node != nil {
 		return page.searching() && node.match
 	}
 	return !page.searching()
@@ -88,13 +94,13 @@ func (page *MullvadPage) listRowVisible(row *gtk.ListBoxRow) bool {
 
 func (page *MullvadPage) compareListRows(r1, r2 *gtk.ListBoxRow) int {
 	if page.searching() {
-		n1 := page.exitNodes[tailcfg.StableNodeID(r1.GetName())]
-		n2 := page.exitNodes[tailcfg.StableNodeID(r2.GetName())]
+		n1 := page.rowsByPtr[r1.GoPointer()]
+		n2 := page.rowsByPtr[r2.GoPointer()]
 		if n1 != nil && n2 != nil {
 			return cmp.Or(
 				cmp.Compare(n2.score, n1.score),
-				strings.Compare(n1.row.GetTitle(), n2.row.GetTitle()),
-				strings.Compare(r1.GetName(), r2.GetName()),
+				strings.Compare(n1.title, n2.title),
+				strings.Compare(string(n1.id), string(n2.id)),
 			)
 		}
 		return strings.Compare(r1.GetName(), r2.GetName())
@@ -103,8 +109,8 @@ func (page *MullvadPage) compareListRows(r1, r2 *gtk.ListBoxRow) int {
 }
 
 func (page *MullvadPage) expanderTitle(row *gtk.ListBoxRow) string {
-	if loc := page.locations[row.GetName()]; loc != nil {
-		return loc.GetTitle()
+	if title, ok := page.locsByPtr[row.GoPointer()]; ok {
+		return title
 	}
 	return row.GetName()
 }
@@ -118,16 +124,23 @@ func (page *MullvadPage) Dispose() {
 		node.row.Unref()
 	}
 	clear(page.exitNodes)
+	clear(page.rowsByPtr)
 	for _, loc := range page.locations {
 		loc.Unref()
 	}
 	clear(page.locations)
+	clear(page.locsByPtr)
 }
 
 func (page *MullvadPage) Bind(stackPage *adw.ViewStackPage) {
 	page.stackPage = stackPage
-	stackPage.SetTitle(locale.Get("Mullvad Exit Nodes"))
+	title := page.stackTitle
+	if title == "" {
+		title = locale.Get("Mullvad Exit Nodes")
+	}
+	stackPage.SetTitle(title)
 	stackPage.SetIconName("network-workgroup-symbolic")
+	stackPage.SetNeedsAttention(page.needsAttention)
 }
 
 func (page *MullvadPage) Update(s tsutil.Status) bool {
@@ -152,48 +165,77 @@ func (page *MullvadPage) Update(s tsutil.Status) bool {
 		exitNodeID = exitNode.StableID()
 	}
 
+	page.updateGen++
+	gen := page.updateGen
 	var exitNodeCountryCode string
 	var exitLoc tailcfg.LocationView
-	found := make(set.Set[tailcfg.StableNodeID])
 	nodesChanged := false
 	for id, peer := range status.Peers {
-		if tsutil.IsMullvad(peer) {
-			found.Add(id)
-			exitNode := id == exitNodeID
+		if !tsutil.IsMullvad(peer) {
+			continue
+		}
+		exitNode := id == exitNodeID
 
-			_, existed := page.exitNodes[id]
-			row := page.getExitNodeRow(peer)
-			if !existed {
-				nodesChanged = true
-			}
+		row, existed := page.exitNodes[id]
+		if !existed {
+			row = page.getExitNodeRow(peer)
+			nodesChanged = true
+		} else if row.peer != peer {
 			row.peer = peer
-			setSwitch(row.row, exitNode)
-
-			loc := peer.Hostinfo().Location()
-			countryCode := loc.CountryCode()
-			page.locations[countryCode].SetSubtitle("")
-
-			if exitNode {
-				exitNodeCountryCode = countryCode
-				exitLoc = loc
+			info := peer.Hostinfo()
+			city := info.Location().City()
+			hostname := info.Hostname()
+			row.sortCity, row.sortState = splitCityState(city)
+			page.setNodeTitle(row, page.searching())
+			if row.hostname != hostname {
+				row.hostname = hostname
+				row.row.SetSubtitle(hostname)
 			}
+		}
+		row.seen = gen
+		row.sw.set(exitNode)
+
+		if exitNode {
+			exitLoc = peer.Hostinfo().Location()
+			exitNodeCountryCode = exitLoc.CountryCode()
 		}
 	}
 	for id, row := range page.exitNodes {
-		if !found.Contains(id) {
+		if row.seen != gen {
 			delete(page.exitNodes, id)
 			page.removeNodeRow(row)
 			nodesChanged = true
 		}
 	}
 
-	if exitNodeCountryCode != "" {
-		page.locations[exitNodeCountryCode].SetSubtitle(locale.Get("Current exit node location"))
-		page.stackPage.SetTitle(mullvadLongLocationName(exitLoc))
-		page.stackPage.SetNeedsAttention(true)
+	if page.activeCountry != exitNodeCountryCode {
+		if old := page.locations[page.activeCountry]; old != nil {
+			old.SetSubtitle("")
+		}
+		if cur := page.locations[exitNodeCountryCode]; cur != nil {
+			cur.SetSubtitle(locale.Get("Current exit node location"))
+		}
+		page.activeCountry = exitNodeCountryCode
+	}
+
+	var title string
+	needsAttention := exitNodeCountryCode != ""
+	if needsAttention {
+		title = mullvadLongLocationName(exitLoc)
 	} else {
-		page.stackPage.SetTitle(locale.Get("Mullvad Exit Nodes"))
-		page.stackPage.SetNeedsAttention(false)
+		title = locale.Get("Mullvad Exit Nodes")
+	}
+	if page.stackTitle != title {
+		page.stackTitle = title
+		if page.stackPage != nil {
+			page.stackPage.SetTitle(title)
+		}
+	}
+	if page.needsAttention != needsAttention {
+		page.needsAttention = needsAttention
+		if page.stackPage != nil {
+			page.stackPage.SetNeedsAttention(needsAttention)
+		}
 	}
 
 	if nodesChanged {
@@ -221,8 +263,11 @@ func (page *MullvadPage) applySearch() {
 	}
 
 	empty := searching && !anyMatch
-	page.LocationList.SetVisible(!empty)
-	page.EmptyLabel.SetVisible(empty)
+	if page.empty != empty {
+		page.empty = empty
+		page.LocationList.SetVisible(!empty)
+		page.EmptyLabel.SetVisible(empty)
+	}
 	if empty {
 		return
 	}
@@ -265,11 +310,15 @@ func (page *MullvadPage) Reveal(id tailcfg.StableNodeID) {
 
 func (page *MullvadPage) setNodeTitle(node *mullvadExitNodeRow, searching bool) {
 	loc := node.peer.Hostinfo().Location()
+	title := loc.City()
 	if searching {
-		node.row.SetTitle(mullvadLongLocationName(loc))
+		title = mullvadLongLocationName(loc)
+	}
+	if node.title == title {
 		return
 	}
-	node.row.SetTitle(loc.City())
+	node.title = title
+	node.row.SetTitle(title)
 }
 
 func (page *MullvadPage) setNodeFlat(node *mullvadExitNodeRow, flat bool) {
@@ -293,6 +342,7 @@ func (page *MullvadPage) setNodeFlat(node *mullvadExitNodeRow, flat bool) {
 }
 
 func (page *MullvadPage) removeNodeRow(node *mullvadExitNodeRow) {
+	delete(page.rowsByPtr, node.row.GoPointer())
 	if node.flat {
 		page.LocationList.Remove(&node.row.Widget)
 	} else if loc := page.locations[node.country]; loc != nil {
@@ -304,6 +354,10 @@ func (page *MullvadPage) removeNodeRow(node *mullvadExitNodeRow) {
 	}
 	if loc := page.locations[node.country]; loc != nil {
 		delete(page.locations, node.country)
+		delete(page.locsByPtr, loc.GoPointer())
+		if page.activeCountry == node.country {
+			page.activeCountry = ""
+		}
 		page.LocationList.Remove(&loc.Widget)
 		loc.Unref()
 	}
@@ -349,22 +403,25 @@ func (page *MullvadPage) getLocationRow(loc tailcfg.LocationView) *adw.ExpanderR
 		return row
 	}
 
+	title := mullvadLocationName(loc)
 	row := adw.NewExpanderRow()
 	row.SetName(loc.CountryCode())
-	row.SetTitle(mullvadLocationName(loc))
+	row.SetTitle(title)
 	setSortFunc(gutil.ExpanderRowListBox(row), func(r1, r2 *gtk.ListBoxRow) int {
-		sw1 := gutil.MustCast[adw.SwitchRow](r1, adw.SwitchRowGLibType())
-		sw2 := gutil.MustCast[adw.SwitchRow](r2, adw.SwitchRowGLibType())
-		c1, s1 := splitCityState(sw1.GetTitle())
-		c2, s2 := splitCityState(sw2.GetTitle())
+		n1 := page.rowsByPtr[r1.GoPointer()]
+		n2 := page.rowsByPtr[r2.GoPointer()]
+		if n1 == nil || n2 == nil {
+			return 0
+		}
 		return cmp.Or(
-			strings.Compare(s1, s2),
-			strings.Compare(c1, c2),
-			strings.Compare(sw1.GetSubtitle(), sw2.GetSubtitle()),
+			strings.Compare(n1.sortState, n2.sortState),
+			strings.Compare(n1.sortCity, n2.sortCity),
+			strings.Compare(n1.hostname, n2.hostname),
 		)
 	})
 
 	page.locations[loc.CountryCode()] = row
+	page.locsByPtr[row.GoPointer()] = title
 	page.LocationList.Append(&row.Widget)
 	return row
 }
@@ -375,19 +432,38 @@ func (page *MullvadPage) getExitNodeRow(peer tailcfg.NodeView) *mullvadExitNodeR
 	}
 
 	info := peer.Hostinfo()
+	loc := info.Location()
+	city := loc.City()
+	hostname := info.Hostname()
+	sortCity, sortState := splitCityState(city)
 
 	row := adw.NewSwitchRow()
 	row.SetName(string(peer.StableID()))
-	row.SetTitle(info.Location().City())
-	row.SetSubtitle(info.Hostname())
+	row.SetTitle(city)
+	row.SetSubtitle(hostname)
 
 	sw := rowSwitch(row)
 	sw.SetMarginTop(12)
 	sw.SetMarginBottom(12)
+
+	locRow := page.getLocationRow(loc)
+	node := &mullvadExitNodeRow{
+		id:        peer.StableID(),
+		country:   loc.CountryCode(),
+		row:       row,
+		sw:        cachedSwitch{sw: sw},
+		peer:      peer,
+		title:     city,
+		sortCity:  sortCity,
+		sortState: sortState,
+		hostname:  hostname,
+		flat:      page.searching(),
+	}
 	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
 		if s == sw.GetState() {
 			return false
 		}
+		node.sw.synced = false
 
 		if s {
 			err := tsutil.AdvertiseExitNode(context.TODO(), false)
@@ -411,29 +487,30 @@ func (page *MullvadPage) getExitNodeRow(peer tailcfg.NodeView) *mullvadExitNodeR
 		return true
 	})
 
-	locRow := page.getLocationRow(info.Location())
-	node := &mullvadExitNodeRow{
-		country: info.Location().CountryCode(),
-		row:     row,
-		peer:    peer,
-		flat:    page.searching(),
-	}
+	page.rowsByPtr[row.GoPointer()] = node
+	page.exitNodes[peer.StableID()] = node
 	if node.flat {
 		page.LocationList.Append(&row.Widget)
 	} else {
 		locRow.AddRow(&row.Widget)
 	}
-	page.exitNodes[peer.StableID()] = node
 	return node
 }
 
 type mullvadExitNodeRow struct {
-	country string
-	row     *adw.SwitchRow // Holds a reference.
-	peer    tailcfg.NodeView
-	score   int
-	match   bool
-	flat    bool
+	id        tailcfg.StableNodeID
+	country   string
+	row       *adw.SwitchRow // Holds a reference.
+	sw        cachedSwitch
+	peer      tailcfg.NodeView
+	title     string
+	sortCity  string
+	sortState string
+	hostname  string
+	score     int
+	match     bool
+	flat      bool
+	seen      uint64
 }
 
 func mullvadLongLocationName(loc tailcfg.LocationView) string {
@@ -462,14 +539,29 @@ func countryCodeToFlag(code string) string {
 	return string(raw[:])
 }
 
-var cityStateRE = regexp.MustCompile(`^(.*),?\s+([A-Z]{2})$`)
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
 
 func splitCityState(str string) (city, state string) {
-	parts := cityStateRE.FindStringSubmatch(str)
-	if len(parts) == 0 {
+	n := len(str)
+	if n < 3 {
 		return str, ""
 	}
-	return parts[1], parts[2]
+	a, b := str[n-2], str[n-1]
+	if a < 'A' || a > 'Z' || b < 'A' || b > 'Z' || !isASCIISpace(str[n-3]) {
+		return str, ""
+	}
+	end := n - 3
+	if strings.IndexByte(str[:end], '\n') >= 0 {
+		for end > 0 && isASCIISpace(str[end-1]) {
+			end--
+		}
+		if strings.IndexByte(str[:end], '\n') >= 0 {
+			return str, ""
+		}
+	}
+	return str[:end], str[n-2:]
 }
 
 func usStateName(city string) string {

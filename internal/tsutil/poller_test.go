@@ -103,13 +103,24 @@ func TestWatchStateDeltasAfterBootstrap(t *testing.T) {
 }
 
 func TestWatchStatePeersRemoved(t *testing.T) {
-	id := tailcfg.StableNodeID("n1")
+	id1 := tailcfg.StableNodeID("n1")
+	id2 := tailcfg.StableNodeID("n2")
+	id3 := tailcfg.StableNodeID("n3")
 	var w watchState
-	w.apply(&ipn.Notify{PeersChanged: []*tailcfg.Node{testPeerNode(id, 1, true)}})
+	w.apply(&ipn.Notify{PeersChanged: []*tailcfg.Node{
+		testPeerNode(id1, 1, true),
+		testPeerNode(id2, 2, true),
+		testPeerNode(id3, 3, true),
+	}})
 	w.apply(&ipn.Notify{PeersRemoved: []tailcfg.NodeID{99}})
-	require.Contains(t, w.ipn.Peers, id)
+	require.Contains(t, w.ipn.Peers, id1)
 	w.apply(&ipn.Notify{PeersRemoved: []tailcfg.NodeID{1}})
-	require.NotContains(t, w.ipn.Peers, id)
+	require.NotContains(t, w.ipn.Peers, id1)
+	require.Contains(t, w.ipn.Peers, id2)
+	require.Contains(t, w.ipn.Peers, id3)
+
+	w.apply(&ipn.Notify{PeersRemoved: []tailcfg.NodeID{2, 99, 3}})
+	require.Empty(t, w.ipn.Peers)
 }
 
 func TestWatchStateSelfIdentityChange(t *testing.T) {

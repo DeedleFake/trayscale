@@ -35,12 +35,20 @@ func rowSwitch(row *adw.SwitchRow) *gtk.Switch {
 	return gutil.MustCast[gtk.Switch](w, gtk.SwitchGLibType())
 }
 
-// setSwitch sets both the state and the active property of a switch
-// row's switch.
-func setSwitch(row *adw.SwitchRow, v bool) {
-	sw := rowSwitch(row)
-	sw.SetState(v)
-	sw.SetActive(v)
+type cachedSwitch struct {
+	sw     *gtk.Switch
+	val    bool
+	synced bool
+}
+
+func (c *cachedSwitch) set(v bool) {
+	if c.synced && c.val == v {
+		return
+	}
+	c.sw.SetState(v)
+	c.sw.SetActive(v)
+	c.val = v
+	c.synced = true
 }
 
 // setPlaceholder gives lb a placeholder row titled title.

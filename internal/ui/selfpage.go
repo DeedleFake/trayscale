@@ -35,6 +35,17 @@ var selfPageClass = gobj.Widget[SelfPage](gobj.WidgetSpec{
 	Template: selfPageXML,
 })
 
+type selfIPNCache struct {
+	init             bool
+	prefs            ipn.PrefsView
+	stackTitle       string
+	hostname         string
+	fqdn             string
+	exitNodeRowInit  bool
+	exitNodeSubtitle string
+	exitNodeActive   bool
+}
+
 type SelfPage struct {
 	gobj.Base
 
@@ -87,6 +98,8 @@ type SelfPage struct {
 	incomingFiles int
 	exitNode      tailcfg.NodeView
 	latencyRows   []*adw.ActionRow
+	switches      map[*adw.SwitchRow]*cachedSwitch
+	ipn           selfIPNCache
 }
 
 func NewSelfPage(a *App, status *tsutil.IPNStatus) *SelfPage {
@@ -98,6 +111,7 @@ func NewSelfPage(a *App, status *tsutil.IPNStatus) *SelfPage {
 func (page *SelfPage) init(a *App, status *tsutil.IPNStatus) {
 	page.app = a
 	page.peer, _ = status.Self()
+	page.switches = make(map[*adw.SwitchRow]*cachedSwitch, 4)
 
 	page.actions = gio.NewSimpleActionGroup()
 
@@ -235,10 +249,13 @@ func (page *SelfPage) init(a *App, status *tsutil.IPNStatus) {
 // state. On error the switch flips back.
 func (page *SelfPage) connectSwitch(row *adw.SwitchRow, what string, set func(bool) error) {
 	sw := rowSwitch(row)
+	cs := &cachedSwitch{sw: sw}
+	page.switches[row] = cs
 	gutil.Connect(sw, sw.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
 		if s == sw.GetState() {
 			return false
 		}
+		cs.synced = false
 
 		err := set(s)
 		if err != nil {
@@ -362,6 +379,9 @@ func (page *SelfPage) Dispose() {
 
 func (page *SelfPage) Bind(stackPage *adw.ViewStackPage) {
 	page.stackPage = stackPage
+	if page.ipn.init {
+		stackPage.SetTitle(page.ipn.stackTitle)
+	}
 	stackPage.SetIconName("computer-symbolic")
 	page.applyIncomingBadge()
 }
@@ -386,32 +406,58 @@ func (page *SelfPage) UpdateIPN(status *tsutil.IPNStatus) bool {
 		return true
 	}
 
+	c := &page.ipn
+	sameSelf := c.init && self == page.peer
+	samePrefs := c.init && status.Prefs == c.prefs
 	page.peer = self
 
-	page.stackPage.SetTitle(peerName(page.peer))
-
-	page.Page.SetTitle(page.peer.Hostinfo().Hostname())
-	page.Page.SetDescription(page.peer.Name())
-
 	page.updateExitNodeRow(status)
-	setSwitch(page.AdvertiseExitNodeRow, status.Prefs.AdvertisesExitNode())
-	setSwitch(page.AllowLANAccessRow, status.Prefs.ExitNodeAllowLANAccess())
-	setSwitch(page.AcceptRoutesRow, status.Prefs.RouteAll())
-	setSwitch(page.AcceptDNSRow, status.Prefs.CorpDNS())
+	page.switches[page.AdvertiseExitNodeRow].set(status.Prefs.AdvertisesExitNode())
+	page.switches[page.AllowLANAccessRow].set(status.Prefs.ExitNodeAllowLANAccess())
+	page.switches[page.AcceptRoutesRow].set(status.Prefs.RouteAll())
+	page.switches[page.AcceptDNSRow].set(status.Prefs.CorpDNS())
 
-	routes := func(yield func(netip.Prefix) bool) {
-		for _, r := range status.Prefs.AdvertiseRoutes().All() {
-			if r.Bits() != 0 {
-				if !yield(r) {
-					return
+	if !sameSelf {
+		if stackTitle := peerName(self); !c.init || c.stackTitle != stackTitle {
+			if page.stackPage != nil {
+				page.stackPage.SetTitle(stackTitle)
+			}
+			c.stackTitle = stackTitle
+		}
+		if hostname := self.Hostinfo().Hostname(); !c.init || c.hostname != hostname {
+			page.Page.SetTitle(hostname)
+			c.hostname = hostname
+		}
+		if fqdn := self.Name(); !c.init || c.fqdn != fqdn {
+			page.Page.SetDescription(fqdn)
+			c.fqdn = fqdn
+		}
+
+		var addrs []netip.Addr
+		if pa := self.Addresses(); pa.Len() > 0 {
+			addrs = make([]netip.Addr, 0, pa.Len())
+			for _, p := range pa.All() {
+				addrs = append(addrs, p.Addr())
+			}
+		}
+		page.addrModel.Set(addrs)
+	}
+
+	if !samePrefs {
+		var routes []netip.Prefix
+		if ar := status.Prefs.AdvertiseRoutes(); ar.Len() > 0 {
+			routes = make([]netip.Prefix, 0, ar.Len())
+			for _, r := range ar.All() {
+				if r.Bits() != 0 {
+					routes = append(routes, r)
 				}
 			}
 		}
+		page.routeModel.Set(routes)
+		c.prefs = status.Prefs
 	}
 
-	page.addrModel.Set(slices.Collect(xiter.Map(xiter.V2(page.peer.Addresses().All()), netip.Prefix.Addr)))
-	page.routeModel.Set(slices.Collect(routes))
-
+	c.init = true
 	return true
 }
 
@@ -451,25 +497,36 @@ func (page *SelfPage) setLatencies(lats []xiter.Pair[string, time.Duration]) {
 
 func (page *SelfPage) updateExitNodeRow(status *tsutil.IPNStatus) {
 	page.exitNode = status.ExitNode()
+	var subtitle string
 	switch {
 	case page.exitNode.Valid() && tsutil.IsMullvad(page.exitNode):
-		page.ExitNodeRow.SetSubtitle(mullvadLongLocationName(page.exitNode.Hostinfo().Location()))
+		subtitle = mullvadLongLocationName(page.exitNode.Hostinfo().Location())
 	case page.exitNode.Valid():
-		page.ExitNodeRow.SetSubtitle(peerName(page.exitNode))
+		subtitle = peerName(page.exitNode)
 	case status.Prefs.ExitNodeIP().IsValid():
-		page.ExitNodeRow.SetSubtitle(status.Prefs.ExitNodeIP().String())
+		subtitle = status.Prefs.ExitNodeIP().String()
 	case status.Prefs.AutoExitNode().IsSet():
-		page.ExitNodeRow.SetSubtitle(locale.Get("Waiting for an exit node"))
+		subtitle = locale.Get("Waiting for an exit node")
 	case status.Prefs.ExitNodeID() != "":
-		page.ExitNodeRow.SetSubtitle(locale.Get("Unavailable"))
+		subtitle = locale.Get("Unavailable")
 	default:
-		page.ExitNodeRow.SetSubtitle(locale.Get("None"))
+		subtitle = locale.Get("None")
+	}
+
+	c := &page.ipn
+	if !c.exitNodeRowInit || c.exitNodeSubtitle != subtitle {
+		page.ExitNodeRow.SetSubtitle(subtitle)
+		c.exitNodeSubtitle = subtitle
 	}
 
 	// Sharee nodes have no page to go to.
 	activatable := page.exitNode.Valid() && !tsutil.IsShareeNode(page.exitNode)
-	page.ExitNodeRow.SetActivatable(activatable)
-	page.ExitNodeIcon.SetVisible(activatable)
+	if !c.exitNodeRowInit || c.exitNodeActive != activatable {
+		page.ExitNodeRow.SetActivatable(activatable)
+		page.ExitNodeIcon.SetVisible(activatable)
+		c.exitNodeActive = activatable
+	}
+	c.exitNodeRowInit = true
 }
 
 func (page *SelfPage) showExitNode() {

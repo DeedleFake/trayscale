@@ -63,13 +63,15 @@ type MainWindow struct {
 	ContentView      *adw.ToolbarView
 	PageMenuButton   *gtk.MenuButton
 
-	pages       map[string]Page
-	stackPages  map[string]*adw.ViewStackPage // Each holds a reference.
-	showOffline bool
-	peerQuery   string
-	ipn         *tsutil.IPNStatus
-	engine      *tsutil.EngineStatus
-	sidebarHold int
+	pages         map[string]Page
+	stackPages    map[string]*adw.ViewStackPage // Each holds a reference.
+	stackOrder    []string
+	stackSections map[string]string
+	showOffline   bool
+	peerQuery     string
+	ipn           *tsutil.IPNStatus
+	engine        *tsutil.EngineStatus
+	sidebarHold   int
 
 	profiles         []ipn.LoginProfile
 	profileModel     *gtk.StringList
@@ -234,6 +236,8 @@ func (win *MainWindow) addPage(name string, page Page) {
 	}
 	vp := win.PeersStack.AddNamed(page.Widget(), name)
 	win.stackPages[name] = vp
+	win.stackOrder = append(win.stackOrder, name)
+	delete(win.stackSections, name)
 	page.Bind(vp)
 }
 
@@ -266,21 +270,21 @@ func (win *MainWindow) removePage(name string, page Page) {
 	reselect := win.PeersStack.GetVisibleChildName() == name
 
 	delete(win.pages, name)
-	win.PeersStack.Remove(page.Widget())
+	if i := slices.Index(win.stackOrder, name); i >= 0 {
+		win.PeersStack.Remove(page.Widget())
+		win.stackOrder = slices.Delete(win.stackOrder, i, i+1)
+	}
 	if vp := win.stackPages[name]; vp != nil {
 		vp.Unref()
 		delete(win.stackPages, name)
 	}
+	delete(win.stackSections, name)
 	page.Widget().Unref()
 
-	if !reselect {
+	if !reselect || len(win.stackOrder) == 0 {
 		return
 	}
-	remaining := win.viewStackPages()
-	if len(remaining) == 0 {
-		return
-	}
-	win.PeersStack.SetVisibleChildName(remaining[0].name)
+	win.PeersStack.SetVisibleChildName(win.stackOrder[0])
 }
 
 // Dispose releases the window's pages and Go-side references when the
@@ -294,6 +298,8 @@ func (win *MainWindow) Dispose() {
 		vp.Unref()
 	}
 	clear(win.stackPages)
+	win.stackOrder = nil
+	clear(win.stackSections)
 	win.profileModel.Unref()
 	win.profileSortModel.Unref()
 }
@@ -369,29 +375,17 @@ func (win *MainWindow) setPeerQuery(q string) {
 	win.applyLayout(win.ipn)
 }
 
-// applyLayout restacks the sidebar when desired order changes, refreshes
-// chrome on new ViewStackPages, then applies section headers. Search,
-// hide-offline, and category membership all use this path.
 func (win *MainWindow) applyLayout(status *tsutil.IPNStatus) {
 	if status == nil {
 		return
 	}
 	layout := sidebarLayout(maps.Keys(win.pages), status, win.showOffline, win.peerQuery)
 	names := sidebarNames(layout)
-	if !slices.Equal(win.stackPageNames(), names) {
+	if !slices.Equal(win.stackOrder, names) {
 		defer win.holdSidebar()()
 		win.restack(names)
-		win.updateStackPages(status)
 	}
 	win.applySections(layout)
-}
-
-func (win *MainWindow) updateStackPages(status *tsutil.IPNStatus) {
-	for _, vp := range win.viewStackPages() {
-		if page := win.pages[vp.name]; page != nil {
-			page.Update(status)
-		}
-	}
 }
 
 func (win *MainWindow) updatePeers(status *tsutil.IPNStatus) {
@@ -408,12 +402,13 @@ func (win *MainWindow) updatePeers(status *tsutil.IPNStatus) {
 
 	var newPeers []tailcfg.StableNodeID
 	for id, peer := range status.Peers {
+		if _, ok := win.pages[string(id)]; ok {
+			continue
+		}
 		if tsutil.IsMullvad(peer) || tsutil.IsShareeNode(peer) {
 			continue
 		}
-		if _, ok := win.pages[string(id)]; !ok {
-			newPeers = append(newPeers, id)
-		}
+		newPeers = append(newPeers, id)
 	}
 	if len(newPeers) > 0 {
 		defer win.holdSidebar()()
@@ -473,6 +468,12 @@ type sidebarPage struct {
 	section string
 }
 
+type peerSortEntry struct {
+	name  string
+	title string
+	peer  tailcfg.NodeView
+}
+
 func sidebarNames(layout []sidebarPage) []string {
 	names := make([]string, len(layout))
 	for i, p := range layout {
@@ -481,15 +482,24 @@ func sidebarNames(layout []sidebarPage) []string {
 	return names
 }
 
-func appendGroup(layout []sidebarPage, names []string, section string) []sidebarPage {
-	for i, name := range names {
-		p := sidebarPage{name: name}
+func appendPeerGroup(layout []sidebarPage, entries []peerSortEntry, section string) []sidebarPage {
+	for i, e := range entries {
+		p := sidebarPage{name: e.name}
 		if i == 0 {
 			p.section = section
 		}
 		layout = append(layout, p)
 	}
 	return layout
+}
+
+func sortPeerEntries(entries []peerSortEntry) {
+	slices.SortFunc(entries, func(a, b peerSortEntry) int {
+		return cmp.Or(
+			cmp.Compare(a.title, b.title),
+			tsutil.ComparePeers(a.peer, b.peer),
+		)
+	})
 }
 
 func sidebarLayout(pageNames iter.Seq[string], status *tsutil.IPNStatus, showOffline bool, query string) []sidebarPage {
@@ -518,46 +528,55 @@ func sidebarLayout(pageNames iter.Seq[string], status *tsutil.IPNStatus, showOff
 		return searchSidebarLayout(peerNames, status, query)
 	}
 
-	var exits, others, offline []string
+	var exits, others, offline []peerSortEntry
 	for _, name := range peerNames {
 		peer, ok := status.Peers[tailcfg.StableNodeID(name)]
 		if !ok || !peer.Valid() || tsutil.IsShareeNode(peer) {
 			continue
 		}
+		entry := peerSortEntry{name: name, title: peerName(peer), peer: peer}
 		if peerIsExitNodeOption(peer) {
-			exits = append(exits, name)
+			exits = append(exits, entry)
 			continue
 		}
 		if !peerIsOnline(peer) {
 			if showOffline {
-				offline = append(offline, name)
+				offline = append(offline, entry)
 			}
 			continue
 		}
-		others = append(others, name)
+		others = append(others, entry)
 	}
-	sortPeerPageNames(status, exits)
-	sortPeerPageNames(status, others)
-	sortPeerPageNames(status, offline)
+	sortPeerEntries(exits)
+	sortPeerEntries(others)
+	sortPeerEntries(offline)
 
-	var layout []sidebarPage
+	total := len(exits) + len(others) + len(offline)
 	if hasSelf {
-		layout = appendGroup(layout, []string{"self"}, locale.Get("This machine"))
+		total++
 	}
 	if hasMullvad {
-		layout = appendGroup(layout, []string{"mullvad"}, locale.Get("Exit Nodes"))
-		layout = appendGroup(layout, exits, "")
-	} else {
-		layout = appendGroup(layout, exits, locale.Get("Exit Nodes"))
+		total++
 	}
-	layout = appendGroup(layout, others, locale.Get("Online"))
-	layout = appendGroup(layout, offline, locale.Get("Offline"))
+	layout := make([]sidebarPage, 0, total)
+	if hasSelf {
+		layout = append(layout, sidebarPage{name: "self", section: locale.Get("This machine")})
+	}
+	if hasMullvad {
+		layout = append(layout, sidebarPage{name: "mullvad", section: locale.Get("Exit Nodes")})
+		layout = appendPeerGroup(layout, exits, "")
+	} else {
+		layout = appendPeerGroup(layout, exits, locale.Get("Exit Nodes"))
+	}
+	layout = appendPeerGroup(layout, others, locale.Get("Online"))
+	layout = appendPeerGroup(layout, offline, locale.Get("Offline"))
 	return layout
 }
 
 func searchSidebarLayout(peerNames []string, status *tsutil.IPNStatus, query string) []sidebarPage {
 	type hit struct {
 		name  string
+		title string
 		peer  tailcfg.NodeView
 		score int
 	}
@@ -572,12 +591,12 @@ func searchSidebarLayout(peerNames []string, status *tsutil.IPNStatus, query str
 		if !match {
 			continue
 		}
-		hits = append(hits, hit{name: name, peer: peer, score: score})
+		hits = append(hits, hit{name: name, title: peerName(peer), peer: peer, score: score})
 	}
 	slices.SortFunc(hits, func(a, b hit) int {
 		return cmp.Or(
 			cmp.Compare(b.score, a.score),
-			cmp.Compare(peerName(a.peer), peerName(b.peer)),
+			cmp.Compare(a.title, b.title),
 			tsutil.ComparePeers(a.peer, b.peer),
 		)
 	})
@@ -588,25 +607,22 @@ func searchSidebarLayout(peerNames []string, status *tsutil.IPNStatus, query str
 	return layout
 }
 
-func sortPeerPageNames(status *tsutil.IPNStatus, names []string) {
-	slices.SortFunc(names, func(a, b string) int {
-		p1 := status.Peers[tailcfg.StableNodeID(a)]
-		p2 := status.Peers[tailcfg.StableNodeID(b)]
-		return cmp.Or(
-			cmp.Compare(peerName(p1), peerName(p2)),
-			tsutil.ComparePeers(p1, p2),
-		)
-	})
-}
-
 func (win *MainWindow) restack(order []string) {
 	visible := win.PeersStack.GetVisibleChildName()
-	for _, vp := range win.viewStackPages() {
-		if page := win.pages[vp.name]; page != nil {
+
+	kept := make([]string, 0, min(len(win.stackOrder), len(order)))
+	for _, name := range win.stackOrder {
+		if len(kept) < len(order) && name == order[len(kept)] {
+			kept = append(kept, name)
+			continue
+		}
+		if page := win.pages[name]; page != nil {
 			win.PeersStack.Remove(page.Widget())
 		}
 	}
-	for _, name := range order {
+	win.stackOrder = kept
+
+	for _, name := range order[len(kept):] {
 		if page := win.pages[name]; page != nil {
 			win.addPage(name, page)
 		}
@@ -620,7 +636,7 @@ func (win *MainWindow) ShowPage(name string) bool {
 	if win.pages[name] == nil {
 		return false
 	}
-	if !slices.Contains(win.stackPageNames(), name) {
+	if !slices.Contains(win.stackOrder, name) {
 		win.PeerSearchBar.SetSearchMode(false)
 	}
 	win.PeersStack.SetVisibleChildName(name)
@@ -639,26 +655,41 @@ func (win *MainWindow) ShowMullvadNode(id tailcfg.StableNodeID) bool {
 }
 
 func (win *MainWindow) restoreVisible(name string) {
-	for _, vp := range win.viewStackPages() {
-		if vp.name == name {
+	if name != "" && slices.Contains(win.stackOrder, name) {
+		if win.PeersStack.GetVisibleChildName() != name {
 			win.PeersStack.SetVisibleChildName(name)
-			return
 		}
+		return
 	}
-	if remaining := win.viewStackPages(); len(remaining) > 0 {
-		win.PeersStack.SetVisibleChildName(remaining[0].name)
+	if len(win.stackOrder) > 0 {
+		win.PeersStack.SetVisibleChildName(win.stackOrder[0])
 	}
 }
 
 func (win *MainWindow) applySections(layout []sidebarPage) {
-	section := make(map[string]string, len(layout))
+	held := false
 	for _, p := range layout {
-		section[p.name] = p.section
-	}
-	for _, vp := range win.viewStackPages() {
-		title := section[vp.name]
-		vp.page.SetStartsSection(title != "")
-		vp.page.SetSectionTitle(title)
+		if win.stackSections[p.name] == p.section {
+			continue
+		}
+		vp := win.stackPages[p.name]
+		if vp == nil {
+			continue
+		}
+		if !held {
+			defer win.holdSidebar()()
+			held = true
+		}
+		vp.SetStartsSection(p.section != "")
+		vp.SetSectionTitle(p.section)
+		if win.stackSections == nil {
+			win.stackSections = make(map[string]string, 4)
+		}
+		if p.section == "" {
+			delete(win.stackSections, p.name)
+		} else {
+			win.stackSections[p.name] = p.section
+		}
 	}
 }
 

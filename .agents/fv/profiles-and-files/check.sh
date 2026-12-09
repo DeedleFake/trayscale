@@ -347,7 +347,7 @@ pf_main() {
     result=$(run "$tag" "$r" "" "$f")
     case $result in
       "$f") echo "KNOWN FINDING still present: $f in $r (counterexample: $OUT/$tag.out)" ;;
-      none) echo "FIXED? $f now passes in $r. Confirm the fix with a test, then remove it from KNOWN_FINDINGS in .agents/fv/profiles-and-files/check.sh and the findings in SKILL.md."; status=1 ;;
+      none) echo "FIXED? $f now passes in $r. Confirm the fix with a test, then remove it from KNOWN_FINDINGS in .agents/fv/profiles-and-files/check.sh, from Findings in MODEL.md, and from the owner's SKILL.md."; status=1 ;;
       tool-error) echo "TOOL ERROR, see $OUT/$tag.out"; status=2 ;;
       *) echo "FAIL  $result while checking $f in $r (counterexample: $OUT/$tag.out)"; [[ $status == 0 ]] && status=1 ;;
     esac

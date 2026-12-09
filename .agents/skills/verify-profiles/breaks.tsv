@@ -1,0 +1,7 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+retry-forever	internal/tsutil/sources.go	s/if n < 1 \|\| n > maxRetries \{/if n < 1 {/	RetriesStop	--only RetriesStop
+keep-failures	internal/tsutil/sources.go	s/\} else \{\n\t\t\tfailures = 0\n\t\t\}/}/	RetryNeedsFailure	--only RetryNeedsFailure
+any-signal-fetches	internal/tsutil/sources.go	s/got \|= s\.c/got |= mask/	NoFetchWithoutCause	--only NoFetchWithoutCause
+no-state-trigger	internal/tsutil/sources.go	s/profilesTriggers = changeConnected \| changeState \|/profilesTriggers = changeConnected |/	ProfilesSettle	--run profiles
+no-dropdown-refresh	internal/ui/mainwindow.go	s/\tonDropDownPopup\(win\.ProfileDropDown, app\.profiles\.Refresh\)\n//	ProfilesSettle	--run profiles
+silent-tray-switch	internal/ui/app.go	s/(slog\.Error\("switch profile from tray", "err", err\)\n\s*)gutil\.IdleAdd\(func\(\) \{\n\s*a\.notify\(locale\.Get\("Switch account"\), err\.Error\(\)\)\n\s*\}\)/$1/	FailedTraySwitchNotifies	--run profiles

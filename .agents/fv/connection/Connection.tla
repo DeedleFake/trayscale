@@ -1,7 +1,7 @@
 ------------------------------ MODULE Connection ------------------------------
 \* Connection and login lifecycle: Bus reconnect and SetRunning hold,
 \* App.online, NeedsAuth, and App.login, against tailscaled at the
-\* tailscale.com version pinned in scripts/check-connection.
+\* tailscale.com version pinned in check.sh next to it.
 \*
 \* Trayscale paths: bus = internal/tsutil/bus.go, app = internal/ui/app.go,
 \* win = internal/ui/mainwindow.go, off = internal/ui/offlinepage.go,

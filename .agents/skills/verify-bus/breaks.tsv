@@ -1,0 +1,9 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+publish-while-held	internal/tsutil/bus.go	s/if pending != nil && holds == 0 \{/if pending != nil {/	HoldDefersPublish	--only HoldDefersPublish
+no-resend	internal/tsutil/bus.go	s/(\tif )err != nil( \{\n\t\tselect \{\n\t\tcase b\.resend)/${1}false$2/	FailureResends	--only FailureResends
+hold-signals	internal/tsutil/bus.go	s/if ev\.changes != 0 \{/if ev.changes != 0 \&\& holds == 0 {/	SignalsNotHeld	--only SignalsNotHeld
+hold-engine	internal/tsutil/bus.go	s/if ev\.engine != nil && b\.NewEngine != nil \{/if ev.engine != nil \&\& b.NewEngine != nil \&\& holds == 0 {/	EngineNotHeld	--only EngineNotHeld
+drop-silent	internal/tsutil/bus.go	s/if connected \|\| !down \{/if false \&\& (connected || !down) {/	DropPublishesNoState	--only DropPublishesNoState
+publish-no-signal	internal/tsutil/bus.go	s/\tb\.fire\(changePublished\)\n//	PublishesLatest	--only PublishesLatest
+model-drop-silent	internal/tsutil/bus.go	s/if connected \|\| !down \{/if false \&\& (connected || !down) {/	DaemonReconnectResyncs	--only DaemonReconnectResyncs
+model-no-resend	internal/tsutil/bus.go	s/(\tif )err != nil( \{\n\t\tselect \{\n\t\tcase b\.resend)/${1}false$2/	SetRunningHoldReleases	--only SetRunningHoldReleases

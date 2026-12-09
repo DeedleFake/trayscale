@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks the IPN bus two ways. The TLA+ model in .agents/fv/connection
+# checks the SetRunning hold and reconnects against tailscaled and the
+# App. The Go harness explores every sequence of notifies, engine
+# updates, SetRunning calls, and a dropped connection up to MAX_DEPTH
+# against the real Bus.
+# usage: check-bus [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+HARNESS=(TestFVBus PublishesLatest SignalsNotHeld HoldDefersPublish ReleasePublishesPending FailureResends EngineNotHeld DropPublishesNoState)
+only=
+[[ ${1:-} == --only ]] && only=${2:-}
+status=0
+if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  SKILL=verify-bus "$ROOT/.agents/fv/connection/check.sh" "$@" || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]]; then
+  FV_MAX_DEPTH=${MAX_DEPTH:-6} "$ROOT/.agents/fv/fv-harness" verify-bus internal/tsutil "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

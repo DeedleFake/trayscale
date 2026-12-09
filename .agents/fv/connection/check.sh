@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Model-checks .agents/skills/verify-connection/model/Connection.tla
-# with TLC. The model's guard constants are read from the code, so removing a
-# guard in the code turns its constant FALSE and the check shows what breaks.
+# Model-checks .agents/fv/connection/Connection.tla with TLC for one
+# skill, checking only the properties that skill owns. The model's guard
+# constants are read from the code, so removing a guard in the code turns
+# its constant FALSE and the check shows what breaks. MODEL.md describes
+# the model.
+#
+# usage: SKILL=verify-connection|verify-bus check.sh [--only PROPERTY]
 set -euo pipefail
 
 # The latest stable tla2tools.jar release. Upstream's v1.8.0 and rolling tags
@@ -18,16 +22,22 @@ MODELED_TAILSCALE=v1.106.0
 # with it TRUE. Remove an entry once the code is fixed and the check passes it.
 KNOWN_FINDINGS=()
 
-PROPERTIES=(OfflineIdleAndCleared NeedsAuthPromptsLogin LoginSeesBrowseURL SetRunningHoldReleases DaemonReconnectResyncs NoDeadlock)
+# The properties each skill owns: verify-connection the App's connection
+# and login lifecycle, verify-bus the Bus's hold and reconnect.
+case ${SKILL:-} in
+  verify-connection) PROPERTIES=(OfflineIdleAndCleared NeedsAuthPromptsLogin LoginSeesBrowseURL) ;;
+  verify-bus) PROPERTIES=(SetRunningHoldReleases DaemonReconnectResyncs NoDeadlock) ;;
+  *) echo "error: set SKILL to verify-connection or verify-bus" >&2; exit 2 ;;
+esac
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
-  ONLY=${2:?usage: check-connection [--only PROPERTY]}
+  ONLY=${2:?usage: check.sh [--only PROPERTY]}
 fi
 
 ROOT=$(git rev-parse --show-toplevel)
-SKILL_DIR="$ROOT/.agents/skills/verify-connection"
-OUT="$SKILL_DIR/out"
+SKILL_DIR="$ROOT/.agents/skills/$SKILL"
+OUT="$SKILL_DIR/out/model"
 WORKERS=${TLC_WORKERS:-auto}
 
 die() { echo "error: $*" >&2; exit 2; }
@@ -109,7 +119,7 @@ for k in "${FLAG_NAMES[@]}"; do
 done
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$SKILL_DIR/model/Connection.tla" "$OUT/"
+cp "$ROOT/.agents/fv/connection/Connection.tla" "$OUT/"
 
 # write_cfg NAME OVERRIDES INVARIANTS...
 # OVERRIDES is a comma-separated list of CONSTANT=VALUE, or empty.
@@ -186,7 +196,7 @@ for entry in "${KNOWN_FINDINGS[@]}"; do
   r=$(run "$f" "$bound=TRUE" "$f")
   case $r in
     "$f") echo "KNOWN FINDING still present: $f with $bound TRUE (counterexample: $OUT/$f.out)" ;;
-    none) echo "FIXED? $f now passes with $bound TRUE. Confirm the fix with a test, then remove it from KNOWN_FINDINGS and the findings in SKILL.md."; status=1 ;;
+    none) echo "FIXED? $f now passes with $bound TRUE. Confirm the fix with a test, then remove it from KNOWN_FINDINGS and the findings in MODEL.md and SKILL.md."; status=1 ;;
     tool-error) echo "TOOL ERROR, see $OUT/$f.out"; status=2 ;;
     *) echo "FAIL  $r while checking $f (counterexample: $OUT/$f.out)"; [[ $status == 0 ]] && status=1 ;;
   esac

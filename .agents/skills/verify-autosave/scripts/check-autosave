@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Checks saving and deleting waiting files two ways. The TLA+ model in
+# .agents/fv/profiles-and-files checks saves, auto-saves, deletes, and
+# pending-delete retries against profile switches and tailscaled. The Go
+# harness explores every sequence of arrivals, switches, pushes, read
+# failures, and folder changes up to MAX_DEPTH against the real
+# App.update, maybeAutoSaveFiles, saveFile, and pending deletes, with a
+# fake LocalAPI.
+# usage: check-autosave [--only PROPERTY] [--run RUN]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+HARNESS=(TestFVAutoSave AutoSaveEachWaitingFile FailureScopedToProfile FailedSaveNotRetried PendingKeptOnSwitch PendingRetried PendingNotWrong PendingDeletesOnlySaved DirMissingSavesNothing DirBadLoggedOnce)
+only= args=("$@")
+[[ ${1:-} == --only ]] && only=${2:-}
+status=0
+if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  ( SKILL=verify-autosave; source "$ROOT/.agents/fv/profiles-and-files/check.sh" "${args[@]}"; pf_main ) || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]] && [[ " ${args[*]} " != *" --run "* ]]; then
+  FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-5} "$ROOT/.agents/fv/fv-harness" verify-autosave internal/ui "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Runs a verify skill's Go harness against the real package code. The
+# harness files live in .agents/skills/SKILL/harness and are added to
+# PKG with go test -overlay, so go test ./... never builds them, along
+# with the shared helpers in .agents/fv/harness/fv_check_test.go.in.
+#
+# usage: fv-harness SKILL PKG TEST [--only PROPERTY]
+#
+# PKG is a package directory such as internal/ui. A file in
+# harness/pkg/DIR/ goes into package directory DIR instead, so a harness
+# can give another package a test-only fixture, such as a LocalAPI
+# socket, without a hook in that package's code. FV_GTK=1 runs the test
+# under xvfb-run when there is no display. FV_TIMEOUT sets go test's
+# -timeout (default 10m).
+set -euo pipefail
+
+usage="usage: fv-harness SKILL PKG TEST [--only PROPERTY]"
+SKILL=${1:?$usage}
+PKG=${2:?$usage}
+TEST=${3:?$usage}
+shift 3
+if [[ ${1:-} == --only ]]; then
+  export FV_ONLY=${2:?$usage}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/$SKILL"
+OUT="$SKILL_DIR/out"
+die() { echo "error: $*" >&2; exit 2; }
+command -v go >/dev/null || die "go not found. Install the Go version in go.mod."
+[[ -d "$ROOT/$PKG" ]] || die "$PKG is not a package directory"
+
+rm -rf "$OUT/harness" && mkdir -p "$OUT/harness"
+pkgname=$(cd "$ROOT" && go list -f "{{.Name}}" "./$PKG")
+sed "s/^package FVPKG$/package $pkgname/" "$ROOT/.agents/fv/harness/fv_check_test.go.in" >"$OUT/harness/fv_check_test.go"
+files=("$OUT/harness/fv_check_test.go")
+dsts=("$ROOT/$PKG/fv_check_test.go")
+for f in "$SKILL_DIR"/harness/*.go; do
+  [[ -f $f ]] && files+=("$f") && dsts+=("$ROOT/$PKG/$(basename "$f")")
+done
+while IFS= read -r -d '' f; do
+  files+=("$f")
+  dsts+=("$ROOT/${f#"$SKILL_DIR/harness/pkg/"}")
+done < <(find "$SKILL_DIR/harness/pkg" -name '*.go' -print0 2>/dev/null)
+(( ${#files[@]} > 0 )) || die "no harness files for $SKILL"
+{
+  printf '{"Replace":{'
+  sep=
+  for i in "${!files[@]}"; do
+    f=${files[$i]} dst=${dsts[$i]}
+    [[ ! -e $dst ]] || die "${dst#"$ROOT/"} already exists; rename the harness file."
+    printf '%s"%s":"%s"' "$sep" "$dst" "$f"
+    sep=,
+  done
+  printf '}}\n'
+} >"$OUT/harness/overlay.json"
+
+cmd=(go test -overlay "$OUT/harness/overlay.json" -timeout "${FV_TIMEOUT:-10m}" -run "^$TEST\$" -count=1 -v "./$PKG")
+if [[ -n ${FV_GTK:-} && -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+  command -v xvfb-run >/dev/null || die "no display and no xvfb-run."
+  cmd=(xvfb-run -a "${cmd[@]}")
+fi
+
+start=$SECONDS
+set +e
+(cd "$ROOT" && "${cmd[@]}") >"$OUT/harness/run.out" 2>&1
+code=$?
+set -e
+# The harness prints its own PASS, FAIL, and KNOWN FINDING lines.
+grep -E '^(PASS|FAIL|KNOWN FINDING|FIXED\?|explored|checked|note:)' "$OUT/harness/run.out" || true
+if grep -q -- '--- SKIP' "$OUT/harness/run.out"; then
+  echo "TOOL ERROR: the harness skipped, so GTK or a fixture did not start; see $OUT/harness/run.out"
+  exit 2
+fi
+if grep -qE '\[build failed\]|\[setup failed\]|^# deedles.dev/trayscale' "$OUT/harness/run.out"; then
+  echo "TOOL ERROR: the harness did not build; see $OUT/harness/run.out"
+  exit 2
+fi
+if grep -q '^panic: test timed out' "$OUT/harness/run.out"; then
+  echo "FAIL  a call did not return within ${FV_TIMEOUT:-10m}; see $OUT/harness/run.out for the stuck goroutine"
+  exit 1
+fi
+if (( code != 0 )) && ! grep -qE '^(FAIL|KNOWN FINDING|FIXED\?)' "$OUT/harness/run.out"; then
+  echo "FAIL  the harness failed without naming a property (a panic?); see $OUT/harness/run.out"
+  exit 1
+fi
+if (( code == 0 )) && ! grep -q '^PASS' "$OUT/harness/run.out"; then
+  echo "TOOL ERROR: the harness checked nothing; see $OUT/harness/run.out"
+  exit 2
+fi
+echo "harness ran in $((SECONDS - start))s"
+
+# Coverage drift: covered code changed since the sync commit in SKILL.md.
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the harness against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+else
+  echo "warning: sync commit '$sync' from SKILL.md is not in this clone; cannot check coverage drift."
+fi
+exit $code

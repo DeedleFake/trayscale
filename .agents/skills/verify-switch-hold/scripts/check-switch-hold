@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks the profile-switch hold two ways. The TLA+ model in
+# .agents/fv/profiles-and-files checks one hold against Bus, Files, the
+# tray, and the window. The Go harness explores every sequence of
+# statuses and fallback timers up to MAX_DEPTH against the real
+# switchHold, which covers holds that follow each other.
+# usage: check-switch-hold [--only PROPERTY] [--run RUN]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+HARNESS=(TestFVSwitchHold HoldOnlySwitching StartOncePerHold ActiveMatchesHold StaleTimerIgnored ExpireShowsLatest)
+only= args=("$@")
+[[ ${1:-} == --only ]] && only=${2:-}
+status=0
+if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  ( SKILL=verify-switch-hold; source "$ROOT/.agents/fv/profiles-and-files/check.sh" "${args[@]}"; pf_main ) || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]] && [[ " ${args[*]} " != *" --run "* ]]; then
+  FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-6} "$ROOT/.agents/fv/fv-harness" verify-switch-hold internal/ui "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

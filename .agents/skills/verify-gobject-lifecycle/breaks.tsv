@@ -1,0 +1,7 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+new-window-no-ref	internal/gobj/gobj.go	s/\t\to\.Ref\(\)\n//	crash	--only FinalizedWhenUnowned
+new-keeps-sink-ref	internal/gobj/gobj.go	s/o\.RefSink\(\)\.Unref\(\)/o.RefSink()/	FinalizedWhenUnowned	--only FinalizedWhenUnowned
+dispose-not-latched	internal/gobj/gobj.go	s/first := inst != nil && !inst\.disposed/first := inst != nil/	crash	--only DisposeOnce
+finalize-keeps-instance	internal/gobj/gobj.go	s/\tdelete\(c\.instances, o\.GoPointer\(\)\)\n//	FinalizedWhenUnowned	--only FinalizedWhenUnowned
+init-no-bind	internal/gobj/gobj.go	s/\t\tfv\.Set\(nv\)\n//	TemplateBound	--only TemplateBound
+lookup-wrong-class	internal/gobj/gobj.go	s/return c\.\(\*Class\[T\]\)\.lookup\(obj\.GoPointer\(\)\)/v, ok := c.(*Class[T]).lookup(obj.GoPointer()); if !ok { return new(T), true }; return v, ok/	LookupFindsLive	--only LookupFindsLive

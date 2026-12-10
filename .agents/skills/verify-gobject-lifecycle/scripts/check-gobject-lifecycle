@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Explores every sequence of making, parenting, disposing, and dropping
+# Go-backed widgets up to MAX_DEPTH against the real gobj.Class.
+# usage: check-gobject-lifecycle [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-7} exec "$ROOT/.agents/fv/fv-harness" verify-gobject-lifecycle internal/gobj TestFVClass "$@"

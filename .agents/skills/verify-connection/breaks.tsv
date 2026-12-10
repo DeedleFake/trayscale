@@ -1,0 +1,9 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+double-spin	internal/ui/app.go	s/a\.spinnum\+\+/a.spinnum += 2/	SpinCountsWork	--only SpinCountsWork
+stop-spin-shows	internal/ui/app.go	s/(a\.spinnum--\n\t\tif a\.win != nil \{\n\t\t\ta\.win\.WorkSpinner\.)SetVisible\(a\.spinnum > 0\)/${1}SetVisible(true)/	SpinnerShowsWork	--only SpinnerShowsWork
+no-operator-latch	internal/ui/app.go	s/(if online && !a\.operatorCheck \{\n)\t\ta\.operatorCheck = true\n/$1/	OperatorCheckedOnce	--only OperatorCheckedOnce
+online-stale	internal/ui/app.go	s/(if a\.online != online \{\n)\t\ta\.online = online\n/$1/	OnlineMatchesStatus	--only OnlineMatchesStatus
+offline-keeps-engine	internal/ui/app.go	s/(\t\ta\.waiting = nil\n)\t\ta\.engine = nil\n/$1/	OfflineClearsEngine	--only OfflineClearsEngine
+window-misses-status	internal/ui/app.go	s/(func \(a \*App\) showIPN[\s\S]*?)\tif a\.win != nil \{\n\t\ta\.win\.Update\(status\)\n\t\}\n/$1/	WindowFollowsStatus	--only WindowFollowsStatus
+model-offline-keeps-engine	internal/ui/app.go	s/(\t\ta\.waiting = nil\n)\t\ta\.engine = nil\n/$1/	OfflineIdleAndCleared	--only OfflineIdleAndCleared
+model-no-auth-prompt	internal/ui/app.go	s/if status\.NeedsAuth\(\) \{/if false \&\& status.NeedsAuth() {/	NeedsAuthPromptsLogin	--only NeedsAuthPromptsLogin

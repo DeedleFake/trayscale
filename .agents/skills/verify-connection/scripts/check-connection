@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks the App's connection lifecycle two ways. The TLA+ model in
+# .agents/fv/connection checks connecting, disconnecting, and logging in
+# against the Bus and tailscaled. The Go harness explores every sequence
+# of statuses, engine and file updates, background work, and the window
+# opening and closing up to MAX_DEPTH against the real App.
+# usage: check-connection [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+HARNESS=(TestFVAppLifecycle OnlineMatchesStatus OfflineClearsEngine OfflineClearsWaiting OperatorCheckedOnce SpinCountsWork SpinnerShowsWork SpinnerShownOnOpen WindowFollowsStatus)
+only=
+[[ ${1:-} == --only ]] && only=${2:-}
+status=0
+if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  SKILL=verify-connection "$ROOT/.agents/fv/connection/check.sh" "$@" || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]]; then
+  FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-6} "$ROOT/.agents/fv/fv-harness" verify-connection internal/ui "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

@@ -78,7 +78,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 Known findings in the model, described with their paths in `MODEL.md`:
 
-- `NoStaleFilesShown` in `switches`, `autosave`, and `returns`, and `NoStaleFilesAfterHold` in `switches`: the self page can show the previous profile's files after a switch, until `Files`' next list. Saving or deleting one of them fails its profile check.
+- `NoStaleFilesShown` and `NoStaleFilesAfterHold` in `switches`, `autosave`, and `returns`: the self page can show the previous profile's files after a switch, until `Files`' next list. Saving or deleting one of them fails its profile check.
 
 The harness properties hold.
 

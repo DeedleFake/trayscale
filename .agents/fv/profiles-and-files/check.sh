@@ -73,10 +73,12 @@ KNOWN_FINDINGS=(
   NoStaleFilesAfterHold@switches:MaxSwitches=0
   NoWrongDelete@autosave:MaxSwitches=0
   NoStaleFilesShown@autosave:MaxSwitches=0
+  NoStaleFilesAfterHold@autosave:MaxSwitches=0
   NoWrongDelete@returns:MaxSwitches=0
   NoWrongSave@returns:MaxSwitches=1
   NoStrayFileNotice@returns:MaxSwitches=1
   NoStaleFilesShown@returns:MaxSwitches=0
+  NoStaleFilesAfterHold@returns:MaxSwitches=0
   SavedFilesCleared@returns:MaxSwitches=1
   NoFilesWhileOffline@files:MaxToggles=0
   NoFilesWhileOffline@switches:MaxSwitches=0,MaxToggles=0

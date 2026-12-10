@@ -1,0 +1,5 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+switch-to-current	internal/ui/mainwindow.go	s/if profile\.ID == win\.activeProfileID \{/if false {/	PickSwitchesToRow	--only PickSwitchesToRow
+no-update-guard	internal/ui/mainwindow.go	s/if win\.updatingProfiles \{\n\t+return\n\t+\}\n//; s/if profile\.ID == win\.activeProfileID \{/if false {/	ListNeverSwitches	--only ListNeverSwitches
+no-reselect	internal/ui/mainwindow.go	s/\t+win\.ProfileDropDown\.SetSelected\(profileIndex\)\n/\t\t_ = profileIndex\n/	CurrentProfileSelected	--only CurrentProfileSelected
+lookup-wrong-name	internal/ui/mainwindow.go	s/return p\.Name == item/return p.Name != item/	PickSwitchesToRow	--only PickSwitchesToRow

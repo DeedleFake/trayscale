@@ -1,0 +1,11 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+restack-keeps-page	internal/ui/mainwindow.go	s/(if page := win\.pages\[name\]; page != nil \{\n)\t+win\.PeersStack\.Remove\(page\.Widget\(\)\)\n/$1/	TestSidebarMirror	--only TestSidebarMirror
+no-attention-dot	internal/ui/peerpage.go	s/\t+page\.stackPage\.SetNeedsAttention\(exitNode\)\n//	TestSidebarMirror	--only TestSidebarMirror
+hold-never-released	internal/ui/mainwindow.go	s/win\.PeersSidebar\.SetStack\(win\.PeersStack\)/win.PeersSidebar.SetStack(nil)/	TestSidebarMirror	--only TestSidebarMirror
+sections-title-dropped	internal/ui/mainwindow.go	s/vp\.SetSectionTitle\(p\.section\)/vp.SetSectionTitle("")/	TestSidebarMirror	--only TestSidebarMirror
+visible-not-restored	internal/ui/mainwindow.go	s/(func \(win \*MainWindow\) restoreVisible\(name string\) \{\n)/${1}\treturn\n/	TestSidebarMirror	--only TestSidebarMirror
+no-button-sync	internal/ui/mainwindow.go	s/\t+win\.PeerSearchButton\.SetActive\(searching\)\n//	ButtonMatchesBar	--only ButtonMatchesBar
+closed-keeps-text	internal/ui/mainwindow.go	s/ConnectEntry\(win\.PeerSearchEntry\)/ConnectEntry((*gtk.EditableBase)(nil))/; s/\t+win\.PeerSearchEntry\.SetText\(""\)\n//	ClosedSearchClears	--only ClosedSearchClears
+query-untrimmed	internal/ui/mainwindow.go	s/\tq = strings\.TrimSpace\(q\)\n//	QueryMatchesEntry	--only QueryMatchesEntry
+show-keeps-search	internal/ui/mainwindow.go	s/(if !slices\.Contains\(win\.stackOrder, name\) \{\n)\t+win\.PeerSearchBar\.SetSearchMode\(false\)\n/$1/	ShownPageVisible	--only ShownPageVisible
+query-no-layout	internal/ui/mainwindow.go	s/(win\.peerQuery = q\n)\twin\.applyLayout\(win\.ipn\)\n/$1/	StackFollowsQuery	--only StackFollowsQuery

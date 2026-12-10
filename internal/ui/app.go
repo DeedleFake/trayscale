@@ -58,7 +58,7 @@ type App struct {
 	waiting        *tsutil.FileStatus
 	pending        pendingDeletes
 	autoSaving     sync.Map // waiting-file name -> struct{} while save is in flight
-	autoSaveFailed sync.Map // waiting-file name -> struct{} after a failed auto-save attempt
+	autoSaveFailed sync.Map // profileFile -> struct{} after a failed auto-save attempt
 	autoSaveDirBad string   // destination dir last logged as unusable; avoids log spam
 }
 
@@ -170,6 +170,11 @@ func (a *App) update(status tsutil.Status) {
 					a.notify(locale.Get("New Incoming File"), body)
 				}
 			}
+		}
+		// A list pushed just before Tailscale went offline can reach
+		// the main thread after the offline status cleared a.waiting.
+		if !a.online {
+			return
 		}
 		a.waiting = status
 		a.retryPendingDeletes(status)
@@ -584,6 +589,7 @@ func (a *App) onAppActivate(ctx context.Context) {
 	a.addAction(gio.NewSimpleAction("login", nil), func(*glib.Variant) { a.login(ctx) })
 
 	a.win = NewMainWindow(a)
+	a.win.WorkSpinner.SetVisible(a.spinnum > 0)
 	gutil.Connect(a.win.MainWindow, a.win.MainWindow.ConnectCloseRequest, func(gtk.Window) bool {
 		win := a.win
 		a.win = nil

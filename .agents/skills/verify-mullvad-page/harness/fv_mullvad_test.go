@@ -196,8 +196,8 @@ func fvRows(lb *gtk.ListBox, f func(row *gtk.ListBoxRow, shown bool)) {
 
 func (w *fvMullvadWorld) check(trace string) {
 	p, page := w.props, w.page
-	// A node edited in place is checked under the known findings'
-	// names, so that the main properties keep catching other breaks.
+	// A node edited in place is checked under its own names, so that
+	// a break in Update's edit branch names that branch.
 	edited := slices.Collect(maps.Keys(w.edited))
 	slices.Sort(edited)
 	name := func(prop string) string {
@@ -388,4 +388,4 @@ func TestFVMullvadPage(t *testing.T) {
 }
 
 // fvMullvadKnown are the findings in SKILL.md.
-var fvMullvadKnown = []string{"EditedNodeRegrouped", "EditedNodeResearched"}
+var fvMullvadKnown []string

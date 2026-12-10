@@ -169,7 +169,8 @@ func fvNewSaveWorld(t *testing.T, props *fvProps) *fvSaveWorld {
 	}
 	fvSaveSettings.SetString("taildrop-auto-save-dir", w.dir)
 	w.logs.dirBad.Store(0)
-	w.a = &App{settings: fvSaveSettings, files: new(tsutil.Files)}
+	// Tailscale is running: App.update drops a FileStatus while offline.
+	w.a = &App{settings: fvSaveSettings, files: new(tsutil.Files), online: true}
 	return w
 }
 
@@ -340,7 +341,11 @@ func (w *fvSaveWorld) fingerprint() string {
 		shown = fmt.Sprint(w.a.waiting.Profile, w.a.waiting.Files)
 	}
 	var failedKeys []string
-	w.a.autoSaveFailed.Range(func(k, _ any) bool { failedKeys = append(failedKeys, k.(string)); return true })
+	w.a.autoSaveFailed.Range(func(k, _ any) bool {
+		file := k.(profileFile)
+		failedKeys = append(failedKeys, string(file.profile)+"/"+file.name)
+		return true
+	})
 	return fmt.Sprintf("reset=%v cur=%v wait=%v fail=%v armed=%v dir=%v shown=%q autoSaveFailed=%v bad=%q pending=%v ghost=%v/%v/%d",
 		ts.moves != w.moves, ts.current, ts.waiting, ts.failGet, ts.switchArmed, w.dirOK, shown, failedKeys, w.a.autoSaveDirBad, w.a.pending.list, w.failed, fvPendingFresh(w), w.gen[ts.current])
 }
@@ -415,4 +420,4 @@ func TestFVAutoSave(t *testing.T) {
 }
 
 // fvSaveKnown are the findings in SKILL.md.
-var fvSaveKnown = []string{"FailureScopedToProfile", "PendingDeletesOnlySaved"}
+var fvSaveKnown = []string{"PendingDeletesOnlySaved"}

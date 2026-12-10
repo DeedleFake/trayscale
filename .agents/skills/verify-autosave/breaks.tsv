@@ -1,7 +1,8 @@
 # NAME	FILE	PERL	PROPERTY	CHECK ARGS
-failures-forgotten	internal/ui/io.go	s/\t\t\t\ta\.autoSaveFailed\.Store\(name, struct\{\}\{\}\)\n//	FailedSaveNotRetried	--only FailedSaveNotRetried
-failures-kept	internal/ui/io.go	s/if _, ok := waiting\[key\.\(string\)\]; !ok \{/if _, ok := waiting[key.(string)]; !ok \&\& false {/	AutoSaveEachWaitingFile	--only AutoSaveEachWaitingFile
+failures-forgotten	internal/ui/io.go	s/\t\t\t\ta\.autoSaveFailed\.Store\(profileFile\{profile: profile, name: name\}, struct\{\}\{\}\)\n//	FailedSaveNotRetried	--only FailedSaveNotRetried
+failures-kept	internal/ui/io.go	s/if _, ok := waiting\[file\.name\]; !ok \{/if _, ok := waiting[file.name]; !ok \&\& false {/	AutoSaveEachWaitingFile	--only AutoSaveEachWaitingFile
 no-pending	internal/ui/io.go	s/\t\tgutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)\n//	PendingRetried	--only PendingRetried
+failures-unscoped	internal/ui/io.go	s/(if file, ok := key\.\(profileFile\); ok) && file\.profile == profile/$1/	FailureScopedToProfile	--only FailureScopedToProfile
 dir-logged-always	internal/ui/io.go	s/if a\.autoSaveDirBad != dir \{/if true {/	DirBadLoggedOnce	--only DirBadLoggedOnce
 dir-ignored	internal/ui/io.go	s/if err := autosave\.DirOK\(dir\); err != nil \{/if err := autosave.DirOK(dir); err != nil \&\& false {/	DirMissingSavesNothing	--only DirMissingSavesNothing
 model-open-unchecked	internal/tsutil/files.go	s/(func \(f \*Files\) Open\(ctx context\.Context, profile ipn\.ProfileID, name string\) \(io\.ReadCloser, int64, error\) \{\n)\tif err := checkProfile\(ctx, profile\); err != nil \{\n\t\treturn nil, 0, err\n\t\}\n/$1/	NoWrongSave	--run autosave

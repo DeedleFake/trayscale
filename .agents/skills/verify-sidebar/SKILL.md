@@ -79,7 +79,7 @@ None.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `458b970`
 
 Move the sync commit only after you confirm, at the new commit, that the mirror test's steps and the harness still reach the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

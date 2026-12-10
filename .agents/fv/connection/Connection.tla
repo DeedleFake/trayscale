@@ -23,6 +23,7 @@ CONSTANTS
   OfflineClearsEngine,     \* app: showIPN sets a.engine = nil when !online
   OfflineClearsWaiting,    \* app: showIPN sets a.waiting = nil when !online
   OfflineIgnoresEngine,    \* app: EngineStatus case returns if !a.online
+  OfflineIgnoresFiles,     \* app: FileStatus case returns if !a.online, after its notifications
   WindowClearsEngine,      \* win: Update IPNStatus sets win.engine = nil when !online
   NeedsAuthPrompts,        \* app: setRunning offers login instead of SetRunning when NeedsAuth
   LoginWaitsAfterStart,    \* app: login calls StartLogin, then a.bus.Next
@@ -196,7 +197,7 @@ AppUpdates ==
                             nextReady, awaitingURL, sawURL, opened, lastUpAuth,
                             lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget, filesDrained>>
           \/ /\ ev.kind = "files"
-             /\ waiting' = TRUE
+             /\ waiting' = (waiting \/ ~(OfflineIgnoresFiles /\ ~online))
              /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds,
                             resend, latest, online, engine, winEngine, appState,
                             switchOn, needsAuthUI, prompt, runPc, runUp, runFail,
@@ -514,7 +515,7 @@ FileArrives ==
   /\ filesDrained
   /\ filesDrained' = FALSE
   /\ IF AtomicUI
-     THEN /\ waiting' = TRUE
+     THEN /\ waiting' = (waiting \/ ~(OfflineIgnoresFiles /\ ~online))
           /\ UNCHANGED mainQ
      ELSE /\ mainQ' = Append(mainQ, [kind |-> "files"])
           /\ UNCHANGED waiting

@@ -81,10 +81,6 @@ KNOWN_FINDINGS=(
   NoStaleFilesShown@returns:MaxSwitches=0
   NoStaleFilesAfterHold@returns:MaxSwitches=0
   SavedFilesCleared@returns:MaxSwitches=1
-  NoFilesWhileOffline@files:MaxToggles=0
-  NoFilesWhileOffline@switches:MaxSwitches=0,MaxToggles=0
-  NoFilesWhileOffline@autosave:MaxSwitches=0
-  NoFilesWhileOffline@returns:MaxSwitches=0
 )
 
 PF_ONLY= PF_RUN=
@@ -178,6 +174,7 @@ flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
 flag SaveDefersDelete "$(all \
   "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)')" \
   "$(anchor internal/ui/io.go 'func \(a \*App\) saveFile\('"$FUNC_BODY"'err = a\.deleteSaved\(ctx, profile, file\)')")"
+flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?\n\t\tif !a\.online \{\n\t\t\treturn\n\t\t\}\n\t\ta\.waiting = status')"
 flag RetriesPending "$(all \
   "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
   "$(anchor internal/ui/io.go 'func \(a \*App\) retryPendingDeletes\('"$FUNC_BODY"'for _, file := range a\.pending\.take\(status\.Profile, status\.Files\) \{'"$FUNC_BODY"'a\.deleteSaved\(ctx, status\.Profile, file\)')")"

@@ -47,7 +47,8 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `SetRunningHolds` | `SetRunning` sends `holds <- 1` before `run` and `holds <- -1` after, and `Run` publishes only while `holds == 0` | none in these bounds: publishing the steps on the way still settles on the same state |
 | `SetRunningResendsOnFail` | `SetRunning` queues `resend` when `run` returns an error | `SetRunningHoldReleases`: the switch stays flipped after a failed start that published nothing |
 | `WatchSendsNoState` | `watch` sends a synthetic `NoState` when the bus connection drops | `DaemonReconnectResyncs` |
-| `FilesGatedOnline` | `filesRun.run` checks that `Bus.latest` is online at the top of its loop and resets instead of checking when it isn't | none on its own: the only lists that reach the main thread while offline are the finding's, and its control takes lists away |
+| `FilesGatedOnline` | `filesRun.run` checks that `Bus.latest` is online at the top of its loop and resets instead of checking when it isn't | none: `OfflineIgnoresFiles` drops a list that reaches the main thread while offline |
+| `OfflineIgnoresFiles` | the `FileStatus` case of `App.update` returns if `!a.online`, after its `New Incoming File` notifications | `OfflineIdleAndCleared` |
 
 A regex checks the shape of one guard. It does not see a new code path that changes what the guard means. Model such a path as a new action before trusting a pass.
 
@@ -87,4 +88,4 @@ The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1
 
 ## Findings
 
-**A files list pushed just after going offline stays shown** (`OfflineIdleAndCleared`, control `MaxFiles = 0`). `Files.run` calls `drain` and then `push` with no lock against `Bus.Run`. When the bus publishes `Stopped` between them, the main thread applies `showIPN`, which clears `a.waiting`, and then the list, which the `FileStatus` case of `App.update` keeps while offline. TLC finds it as `FilesDrains`, `BusPublishes` of an offline status, `FileArrives`, then both `AppUpdates`. The verify-connection harness finds the same thing as `OfflineClearsWaiting`.
+None.

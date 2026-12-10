@@ -5,7 +5,7 @@ description: Check Trayscale's Taildrop save machine, saving and auto-saving wai
 
 # Verify auto-save
 
-A waiting Taildrop file is saved by hand from the self page or automatically when `taildrop-auto-save` is on and its folder exists. `saveFile` opens the file through `Files.Open`, which checks the profile before and after reading it, writes it, then deletes it through `deleteSaved`. If another profile became current before the delete, `deleteSaved` puts the file in `a.pending`, and `retryPendingDeletes` deletes it when that profile's list comes back with the same name and size. `autoSaving` keeps one save or retry per file name in flight. `autoSaveFailed` stops a failed auto-save from being retried until the file leaves the list or the settings change, and `autoSaveDirBad` logs a missing folder once. Two tools check it:
+A waiting Taildrop file is saved by hand from the self page or automatically when `taildrop-auto-save` is on and its folder exists. `saveFile` opens the file through `Files.Open`, which checks the profile before and after reading it, writes it, then deletes it through `deleteSaved`. If another profile became current before the delete, `deleteSaved` puts the file in `a.pending`, and `retryPendingDeletes` deletes it when that profile's list comes back with the same name and size. `autoSaving` keeps one save or retry per file name in flight. `autoSaveFailed` stops a failed auto-save from being retried in its profile until a list without that name arrives or the settings change, keyed by profile and name (`profileFile`), and `autoSaveDirBad` logs a missing folder once. Two tools check it:
 
 - The TLA+ model in `.agents/fv/profiles-and-files/` checks saves, auto-saves, deletes, and pending-delete retries against profile switches by other clients and every interleaving of LocalAPI calls with the main thread. `MODEL.md` there describes the model, its code facts, and its bounds. This skill owns its save and delete properties.
 - The Go harness in `harness/fv_autosave_test.go` runs the real `App.update` for each file list, with `maybeAutoSaveFiles`, `saveFile`, `deleteSaved`, `retryPendingDeletes`, and `pendingDeletes`, against a fake LocalAPI on a socket that `harness/pkg/internal/tsutil/fv_socket.go` points `tsutil` at. Its tailscaled has two profiles, A and B, that can each have the file `x` waiting. It tries every sequence of arrivals, files taken by other clients, profile switches, a file resent under the same name and size, reads that fail, a delete that lands after a switch, and the auto-save folder going away and coming back, up to the bound. After each step it waits until no save is in flight and the main loop is idle. The model doesn't cover failures or the folder, so the harness does.
@@ -37,7 +37,7 @@ From the harness:
 | Property | Plain meaning | Harm when broken |
 |---|---|---|
 | `AutoSaveEachWaitingFile` | With auto-save on and the folder there, a list with `x` waiting saves it and deletes it, or leaves it for a pending delete. | Files pile up in the incoming list with auto-save on. |
-| `FailureScopedToProfile` | A failed auto-save of `x` in one profile doesn't stop `x` in the other profile from being saved. | See Findings. |
+| `FailureScopedToProfile` | A failed auto-save of `x` in one profile doesn't stop `x` in the other profile from being saved. | A file is never auto-saved because a file of the same name failed in another profile. |
 | `FailedSaveNotRetried` | After an auto-save of `x` failed, later lists with `x` still waiting don't read it again. | Every poll retries the same broken file and logs an error. |
 | `PendingKeptOnSwitch` | A save whose delete lands after a switch still wrote the file, and leaves it waiting in its own profile for a pending delete. | The saved file is lost or deleted from the wrong account. |
 | `PendingRetried` | When the profile of a pending delete comes back with that file still waiting, the retry deletes it. | The saved file stays waiting, and auto-save saves it a second time. |
@@ -58,7 +58,7 @@ From the harness:
 
 ## Bounds
 
-The harness explores up to `MAX_DEPTH` steps (default 5) from nine operations, with one file name and two profiles. The fake LocalAPI answers at once, and the harness waits for each save to finish, so it checks the bookkeeping across lists, not races between a save and a switch; the model covers those. A list is pushed only when it changed or a switch reset `Files`, as `push` does. Not covered by either tool: `clearAutoSaveFailures` from a settings change, the preferences dialog rolling `taildrop-auto-save` back when the folder prompt is cancelled, `pendingDeletes.prune` and the state file (`pending_test.go` covers loading and saving), and `autosave.UniquePath`. The model's bounds are in `MODEL.md`.
+The harness explores up to `MAX_DEPTH` steps (default 5) from nine operations, with one file name and two profiles. The harness starts the App with `a.online` true, as Tailscale is running while auto-save has files to save. The fake LocalAPI answers at once, and the harness waits for each save to finish, so it checks the bookkeeping across lists, not races between a save and a switch; the model covers those. A list is pushed only when it changed or a switch reset `Files`, as `push` does. Not covered by either tool: `clearAutoSaveFailures` from a settings change, the preferences dialog rolling `taildrop-auto-save` back when the folder prompt is cancelled, `pendingDeletes.prune` and the state file (`pending_test.go` covers loading and saving), and `autosave.UniquePath`. The model's bounds are in `MODEL.md`.
 
 ## Break tests
 
@@ -72,6 +72,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 |---|---|---|
 | `failures-forgotten` | a failed auto-save isn't stored in `autoSaveFailed` | `FailedSaveNotRetried` |
 | `failures-kept` | `autoSaveFailed` keeps names that left the list | `AutoSaveEachWaitingFile` |
+| `failures-unscoped` | `maybeAutoSaveFiles` skips a name that failed in any profile | `FailureScopedToProfile` |
 | `no-pending` | `deleteSaved` doesn't add the file to `a.pending` | `PendingRetried` |
 | `dir-logged-always` | the missing folder is logged on every list | `DirBadLoggedOnce` |
 | `dir-ignored` | `maybeAutoSaveFiles` saves without `autosave.DirOK` | `DirMissingSavesNothing` |
@@ -83,19 +84,17 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 ## Findings
 
-The model's findings on saves and deletes are in `MODEL.md`: a switch between `Files.Delete`'s check and the delete, and a switch there and back within one check. LocalAPI keys both by name in the current login's directory, so the code can't close them. The harness found two more, both from keeping state by file name or by name and size:
-
-**A failed auto-save in one profile stops the same name in the other** (`FailureScopedToProfile`). `autoSaveFailed` is keyed by file name only. Reading `x` fails in A, so `x` is stored. Another client switches to B, which also has `x` waiting. `maybeAutoSaveFiles` drops only names that left the current list, and `x` is in B's list, so B's `x` is skipped until it leaves B's list or the settings change. The harness's shortest path is a failing read, `x` arriving in A, and a switch to B. Reading `maybeAutoSaveFiles` confirms the key has no profile.
+The model's findings on saves and deletes are in `MODEL.md`: a switch between `Files.Delete`'s check and the delete, and a switch there and back within one check. LocalAPI keys both by name in the current login's directory, so the code can't close them. The harness found one more, from keeping state by name and size:
 
 **A pending delete can delete a file nobody saved** (`PendingDeletesOnlySaved`). A save of `x` from A writes it, then its delete lands after a switch to B, so `x` goes into `a.pending`. While A isn't current, `x` is taken and sent again under the same name and size. When A's list comes back, `pendingDeletes.take` matches by profile, name, and size, so `retryPendingDeletes` deletes the new `x`, which was never saved. The harness found it, and reading `take` and `retryPendingDeletes` confirms they compare `apitype.WaitingFile` values only. LocalAPI gives names and sizes only, so a fix has to save the file again or drop the retry, not compare more fields.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `458b970`
 
 Move the sync commit only after you confirm, at the new commit, that the model's save and delete actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-- `internal/ui/io.go`: `saveFile`, `deleteSaved`, `retryPendingDeletes`, `autoSaveSettings`, `clearAutoSaveFailures`, `maybeAutoSaveFiles`
+- `internal/ui/io.go`: `saveFile`, `deleteSaved`, `retryPendingDeletes`, `autoSaveSettings`, `clearAutoSaveFailures`, `maybeAutoSaveFiles`, `profileFile`
 - `internal/ui/pending.go`: `pendingDeletes` (`add`, `take`, `prune`)
 - `internal/ui/app.go`: the `FileStatus` case of `App.update`, `autoSaving`, `autoSaveFailed`, `autoSaveDirBad`
 - `internal/ui/selfpage.go`: the save and delete buttons in `fileRow`

@@ -64,6 +64,7 @@ CONSTANTS
   OpenChecksProfile,       \* files: Files.Open checks the profile before and after opening
   DeleteChecksProfile,     \* files: Files.Delete checks the profile before deleting
   SaveDefersDelete,        \* io: deleteSaved adds the file to a.pending when the profile changed
+  OfflineIgnoresFiles,     \* app: FileStatus case returns if !a.online, after its notifications
   RetriesPending           \* app, io: App.update's FileStatus case calls retryPendingDeletes
 
 Profiles == {"A", "B"}
@@ -696,19 +697,25 @@ ApplyFiles(m) ==
       FileOp(k, f, ph) == [NoOp EXCEPT !.k = k, !.f = f, !.p = m.p, !.rp = m.rp, !.ph = ph]
       started == {FileOp("retry", f, "chk") : f \in retry \ saving}
                  \cup {FileOp("autosave", f, "open") : f \in toSave}
+      \* Offline, the case returns after the notifications, before
+      \* a.waiting, retryPendingDeletes, maybeAutoSaveFiles, and the window.
+      drop == OfflineIgnoresFiles /\ ~online
   IN
   /\ stray' = (stray \/ \E f \in new : credit(f) = 0)
   /\ dup' = (dup \/ \E f \in new : credit(f) > 0 /\ credit(f) <= noticed[m.rp][f])
   /\ noticed' = [noticed EXCEPT ![m.rp] = [f \in Files |->
                    IF f \in seen /\ credit(f) > @[f] THEN credit(f) ELSE @[f]]]
   /\ told' = [told EXCEPT ![m.rp] = [f \in Files |-> IF f \in new /\ credit(f) > @[f] THEN credit(f) ELSE @[f]]]
-  /\ waiting' = [ok |-> TRUE, p |-> m.p, rp |-> m.rp, fs |-> m.fs, gen |-> m.gen]
-  /\ pend' = kept \cup {[p |-> m.p, f |-> f] : f \in retry \cap saving}
-  /\ selfPage' = IF selfPage.ok /\ (heldSt = "none" \/ ~HoldGatesFiles) THEN waiting' ELSE selfPage
-  /\ IF toSave # {} /\ ~AutoSaveOffMain
-     THEN /\ \E f \in toSave : mainWait' = FileOp("autosave", f, "open")
-          /\ ops' = ops \cup {FileOp("retry", f, "chk") : f \in retry \ saving}
-     ELSE ops' = ops \cup started /\ UNCHANGED mainWait
+  /\ IF drop
+     THEN UNCHANGED <<waiting, pend, selfPage, ops, mainWait>>
+     ELSE
+       /\ waiting' = [ok |-> TRUE, p |-> m.p, rp |-> m.rp, fs |-> m.fs, gen |-> m.gen]
+       /\ pend' = kept \cup {[p |-> m.p, f |-> f] : f \in retry \cap saving}
+       /\ selfPage' = IF selfPage.ok /\ (heldSt = "none" \/ ~HoldGatesFiles) THEN waiting' ELSE selfPage
+       /\ IF toSave # {} /\ ~AutoSaveOffMain
+          THEN /\ \E f \in toSave : mainWait' = FileOp("autosave", f, "open")
+               /\ ops' = ops \cup {FileOp("retry", f, "chk") : f \in retry \ saving}
+          ELSE ops' = ops \cup started /\ UNCHANGED mainWait
   /\ UNCHANGED <<online, appProf, winOpen, winProf, dropSel, holdVars, notices, flap>>
 
 \* deleteSaved's IdleAdd: a.pending.add.

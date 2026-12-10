@@ -6,3 +6,7 @@ no-taildrop-polls	internal/tsutil/files.go	s/(\t\t\tr\.push\("", nil\)\n)/$1\t\t
 interval-zero	internal/tsutil/files.go	s/timer = time\.After\(r\.interval\)/timer = time.After(0)/	CheckOnlyWhenAsked	--only CheckOnlyWhenAsked
 no-interval-timer	internal/tsutil/files.go	s/\t\t\ttimer = time\.After\(r\.interval\)\n//	FilesWatched	--run files
 ignore-published-state	internal/tsutil/files.go	s/reset := c&filesResets != 0 \|\| state != r\.state/reset := c\&filesResets != 0/	FilesWatched	--run files
+model-baseline-noisy	internal/tsutil/files.go	s/if prev, ok := r\.seen\[profile\]; ok \{/if prev, ok := r.seen[profile]; ok || true {/	NoStrayFileNotice	--run files
+model-reset-renotifies	internal/tsutil/files.go	s/if prev, ok := r\.seen\[profile\]; ok \{/if prev, ok := r.seen[profile]; ok || true {/; s/(func \(r \*filesRun\) reset\(\) \{\n)/${1}\tclear(r.seen)\n/	NoDuplicateFileNotice	--only NoDuplicateFileNotice --run files
+model-forget-seen	internal/tsutil/files.go	s/(func \(r \*filesRun\) reset\(\) \{\n)/${1}\tclear(r.seen)\n/	NoMissedFileNotice	--run files
+model-self-page-empty	internal/ui/selfpage.go	s/\tpage\.fileModel\.Set\(a\.waiting\.Files\)\n//	FilesSettle	--run files

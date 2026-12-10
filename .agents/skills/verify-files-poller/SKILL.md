@@ -71,6 +71,10 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `interval-zero` | a list with files arms the next check at once, not after `Interval` | `CheckOnlyWhenAsked` |
 | `no-interval-timer` | a list with files arms no next check | `FilesWatched` |
 | `ignore-published-state` | `drain` resets only on a signal in `filesResets`, not on a published state other than `r.state` | `FilesWatched` |
+| `model-baseline-noisy` | `push` announces every file of the first list after a reset when `r.seen` has none for its profile | `NoStrayFileNotice` |
+| `model-reset-renotifies` | as `model-baseline-noisy`, and `reset` also clears `r.seen` | `NoDuplicateFileNotice` |
+| `model-forget-seen` | `reset` clears `r.seen` | `NoMissedFileNotice` |
+| `model-self-page-empty` | `SelfPage.init` doesn't fill the file list from `a.waiting` | `FilesSettle` |
 
 ## Findings
 

@@ -72,6 +72,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `never-hold` | `App.update` offers every status as if offline | `SwitchStaysConnected` |
 | `hold-never-reenables` | `App.update` doesn't call `setSwitching(false)` when a hold ends on a new status | `HoldEnds` |
 | `actions-ignore-hold` | `syncActions` enables actions whenever online, even during a hold | `HeldStateDisabled` |
+| `model-sync-skips-empty` | `syncWindow` doesn't clear the self page's files when `a.waiting` is nil | `NoStaleFilesAfterHold` |
 
 ## Findings
 

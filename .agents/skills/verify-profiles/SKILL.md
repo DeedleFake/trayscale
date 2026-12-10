@@ -68,6 +68,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `no-state-trigger` | `profilesTriggers` loses `changeState` | `ProfilesSettle` |
 | `no-dropdown-refresh` | `NewMainWindow` drops `onDropDownPopup(win.ProfileDropDown, app.profiles.Refresh)` | `ProfilesSettle` |
 | `silent-tray-switch` | a failed tray switch logs but sends no `Switch account` notification | `FailedTraySwitchNotifies` |
+| `model-dropdown-switch-on-main` | the drop-down's `selected-item` handler switches on the main thread | `SwitchOffMainThread` |
 
 ## Findings
 

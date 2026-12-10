@@ -181,14 +181,18 @@ func (a *App) maybeAutoSaveFiles() {
 		waiting[f.Name] = f
 	}
 	// Drop failure memory for files that are no longer waiting so a
-	// later re-transfer of the same name can be auto-saved again.
+	// later re-transfer of the same name can be auto-saved again. A
+	// re-transfer in another profile can't be seen from here, so this
+	// drops that profile's failures of the name too.
 	a.autoSaveFailed.Range(func(key, _ any) bool {
-		if _, ok := waiting[key.(string)]; !ok {
+		file, _ := key.(profileFile)
+		if _, ok := waiting[file.name]; !ok {
 			a.autoSaveFailed.Delete(key)
 		}
 		return true
 	})
 
+	profile := a.waiting.Profile
 	skip := make(map[string]bool)
 	a.autoSaving.Range(func(key, _ any) bool {
 		if name, ok := key.(string); ok {
@@ -197,13 +201,12 @@ func (a *App) maybeAutoSaveFiles() {
 		return true
 	})
 	a.autoSaveFailed.Range(func(key, _ any) bool {
-		if name, ok := key.(string); ok {
-			skip[name] = true
+		if file, ok := key.(profileFile); ok && file.profile == profile {
+			skip[file.name] = true
 		}
 		return true
 	})
 
-	profile := a.waiting.Profile
 	for _, name := range autosave.Files(enabled, dir, a.waiting.Files, skip) {
 		if _, loaded := a.autoSaving.LoadOrStore(name, struct{}{}); loaded {
 			continue
@@ -219,8 +222,14 @@ func (a *App) maybeAutoSaveFiles() {
 			// A file of a profile that isn't current anymore is saved
 			// once its profile's list arrives again.
 			if err != nil && !errors.Is(err, tsutil.ErrProfileChanged) {
-				a.autoSaveFailed.Store(name, struct{}{})
+				a.autoSaveFailed.Store(profileFile{profile: profile, name: name}, struct{}{})
 			}
 		}(name, dest)
 	}
+}
+
+// profileFile names one profile's waiting file.
+type profileFile struct {
+	profile ipn.ProfileID
+	name    string
 }

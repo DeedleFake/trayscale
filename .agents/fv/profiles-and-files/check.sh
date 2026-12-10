@@ -45,6 +45,7 @@ declare -A OWNER=(
   [HeldStateDisabled]=verify-switch-hold
   [NoStaleFilesShown]=verify-switch-hold
   [NoStaleFilesAfterHold]=verify-switch-hold
+  [NoStaleRowsWithoutList]=verify-switch-hold
   [NoWrongDelete]=verify-autosave
   [NoUncheckedWrongDelete]=verify-autosave
   [NoWrongSave]=verify-autosave
@@ -58,7 +59,7 @@ declare -A OWNER=(
 # they can fail.
 SWITCH_PROPERTIES=(SwitchStaysConnected HoldEnds HeldStateDisabled)
 PROFILE_PROPERTIES=(ProfilesSettle FailedTraySwitchNotifies SwitchOffMainThread "${SWITCH_PROPERTIES[@]}")
-FILE_PROPERTIES=(FilesSettle FilesWatched NoStrayFileNotice NoDuplicateFileNotice NoMissedFileNotice NoFilesWhileOffline NoWrongDelete NoUncheckedWrongDelete NoWrongSave SavedFilesCleared NoStaleFilesShown NoStaleFilesAfterHold FileOpsOffMainThread "${SWITCH_PROPERTIES[@]}")
+FILE_PROPERTIES=(FilesSettle FilesWatched NoStrayFileNotice NoDuplicateFileNotice NoMissedFileNotice NoFilesWhileOffline NoWrongDelete NoUncheckedWrongDelete NoWrongSave SavedFilesCleared NoStaleFilesShown NoStaleFilesAfterHold NoStaleRowsWithoutList FileOpsOffMainThread "${SWITCH_PROPERTIES[@]}")
 
 # Properties the current code is known to break, as PROPERTY@RUN:OVERRIDES.
 # The property must hold in RUN with the comma-separated CONSTANT=VALUE

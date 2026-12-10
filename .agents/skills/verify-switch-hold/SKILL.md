@@ -31,6 +31,7 @@ From the model:
 | `HeldStateDisabled` | While a switch is held, the tray's Tailscale items are disabled and an open window's content is insensitive. | You click a peer, a file, or the status switch of the profile you just left. |
 | `NoStaleFilesShown` | When the window is enabled and the self page shows a list taken from a profile, that profile is the one currently logged in. | After a switch you still see the old account's files, and saving or deleting one can hit the new account. |
 | `NoStaleFilesAfterHold` | Once a switch has reached `Running`, or stalled and the 5-second fallback has fired, and the bus has been applied, an enabled self page does not still show the previous profile's files. | The hold ends, the window is usable, and the old account's files stay on the page until the next file list arrives. |
+| `NoStaleRowsWithoutList` | Once a switch has settled and the window is enabled, a self page that shows a previous profile's files has a list behind it: with no list in `a.waiting`, the page doesn't keep old rows. | The hold ends with no new list, and the old account's files stay on the page. |
 
 From the harness:
 
@@ -72,7 +73,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `never-hold` | `App.update` offers every status as if offline | `SwitchStaysConnected` |
 | `hold-never-reenables` | `App.update` doesn't call `setSwitching(false)` when a hold ends on a new status | `HoldEnds` |
 | `actions-ignore-hold` | `syncActions` enables actions whenever online, even during a hold | `HeldStateDisabled` |
-| `model-sync-skips-empty` | `syncWindow` doesn't clear the self page's files when `a.waiting` is nil | `NoStaleFilesAfterHold` |
+| `model-sync-skips-empty` | `syncWindow` doesn't clear the self page's files when `a.waiting` is nil | `NoStaleRowsWithoutList` |
 
 ## Findings
 

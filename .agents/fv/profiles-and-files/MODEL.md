@@ -10,7 +10,7 @@ Four skills check this model, each owning the properties of one state machine:
 |---|---|---|
 | `/verify-profiles` | `Profiles` and its `fetchLoop` | `ProfilesSettle`, `FailedTraySwitchNotifies`, `SwitchOffMainThread` |
 | `/verify-files-poller` | `Files` and `filesRun` | `FilesSettle`, `FilesWatched`, `NoStrayFileNotice`, `NoDuplicateFileNotice`, `NoMissedFileNotice`, `NoFilesWhileOffline` |
-| `/verify-switch-hold` | `switchHold` and the `SetSwitching` fan-out | `SwitchStaysConnected`, `HoldEnds`, `HeldStateDisabled`, `NoStaleFilesShown`, `NoStaleFilesAfterHold` |
+| `/verify-switch-hold` | `switchHold` and the `SetSwitching` fan-out | `SwitchStaysConnected`, `HoldEnds`, `HeldStateDisabled`, `NoStaleFilesShown`, `NoStaleFilesAfterHold`, `NoStaleRowsWithoutList` |
 | `/verify-autosave` | auto-save, saves, deletes, and pending deletes | `NoWrongDelete`, `NoUncheckedWrongDelete`, `NoWrongSave`, `SavedFilesCleared`, `FileOpsOffMainThread` |
 
 `check.sh` holds the code facts, the runs, and the known findings, and each skill's script sources it with its own name. A run checks every skill's properties at once, since they share the state space, and keeps the result in `out/cache/` keyed by the model, the config, and the TLC version. The skills that share a run explore it once. A run reports only its owner's properties. If another skill's property fails, it reruns with only its own.
@@ -73,7 +73,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `HoldFallback` | a hold's start arming `gutil.TimeoutAdd(switchTimeout, ...)` | `HoldEnds`, after a stall |
 | `SaveOffMain` | the self page's save button calling `a.saveFile` inside `go func()` | `FileOpsOffMainThread` |
 | `AutoSaveOffMain` | `maybeAutoSaveFiles` starting `a.saveFile` inside `go func()` | `FileOpsOffMainThread`, in `autosave` |
-| `SyncShowsEmptyWaiting` | `syncWindow` updating the self page with an empty file list when `a.waiting` is nil | With it TRUE, `NoStaleFilesAfterHold` in `autosave`, `switches`, and `returns` still fail on a stale list that `push` queues after the hold ended, or on a window opened from a stale `a.waiting`, so they use `MaxSwitches=0` |
+| `SyncShowsEmptyWaiting` | `syncWindow` updating the self page with an empty file list when `a.waiting` is nil | `NoStaleRowsWithoutList` fails in `autosave` when this is FALSE and holds when TRUE. With it TRUE, `NoStaleFilesAfterHold` in `autosave`, `switches`, and `returns` still fail on a stale list that `push` queues after the hold ended, or on a window opened from a stale `a.waiting`, so they use `MaxSwitches=0` |
 
 A regex checks the shape of one guard. It does not see a new code path that changes what the guard means, such as a second place that sets `a.waiting`. Model such a path as a new action before trusting a pass.
 

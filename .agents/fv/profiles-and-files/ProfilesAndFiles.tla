@@ -955,6 +955,15 @@ NoStaleFilesAfterHold ==
   (SwitchSettled /\ winOpen /\ online /\ ~winOff /\ selfPage.ok /\ selfPage.rp # "none") =>
     selfPage.rp = cur
 
+\* The same, for rows that no list explains: when a.waiting is nil, a
+\* settled, enabled self page shows no previous profile's rows.
+\* NoStaleFilesAfterHold also fails on a stale list that push queues after
+\* the hold ended; this one fails only when syncWindow leaves the rows
+\* alone (SyncShowsEmptyWaiting FALSE).
+NoStaleRowsWithoutList ==
+  (SwitchSettled /\ winOpen /\ online /\ ~winOff /\ ~waiting.ok /\ selfPage.ok /\ selfPage.rp # "none") =>
+    selfPage.rp = cur
+
 \* While Tailscale is offline, App shows no waiting-files list: showIPN
 \* cleared a.waiting, and no list pushed before the offline status took
 \* its place (verify-files-poller).

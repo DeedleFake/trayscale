@@ -21,7 +21,7 @@ import (
 
 // mirrorRuns returns how many generated sequences a mirror test runs.
 // TRAYSCALE_MIRROR_RUNS raises it for a deeper search; the
-// verify-ui-mirrors skill sets it.
+// verify-sidebar skill sets it.
 func mirrorRuns(t *testing.T, def int) int {
 	t.Helper()
 	s := os.Getenv("TRAYSCALE_MIRROR_RUNS")

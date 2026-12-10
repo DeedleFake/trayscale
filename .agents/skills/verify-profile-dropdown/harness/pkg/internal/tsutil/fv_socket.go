@@ -1,9 +1,9 @@
 package tsutil
 
 // Added to package tsutil only by .agents/fv/fv-harness for
-// verify-autosave and verify-profile-dropdown, so that a harness in
-// another package can point LocalAPI calls at its own fake socket
-// instead of tailscaled's.
+// verify-autosave, verify-profile-dropdown, and verify-open-files, so
+// that a harness in another package can point LocalAPI calls at its
+// own fake socket instead of tailscaled's.
 
 import (
 	"context"

@@ -1,0 +1,7 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+no-wait	internal/ui/app.go	s/s, err := online\(wait\)/s, err := &tsutil.IPNStatus{}, wait.Err()/	NoDialogBeforeOnline	--only NoDialogBeforeOnline
+give-up-keeps-files	internal/ui/app.go	s/(slog\.Error\("send opened files", "err", err\)\n)\t+unrefFiles\(files\)\n/$1/	GiveUpReleasesFiles	--only GiveUpReleasesFiles
+release-before-pushes	internal/ui/app.go	s/go func\(\) \{\n\t+wg\.Wait\(\)\n\t+(gutil\.IdleAdd\(func\(\) \{ unrefFiles\(files\) \}\))\n\t+\}\(\)/$1/	FilesHeldWhilePushing	--only FilesHeldWhilePushing
+never-release	internal/ui/app.go	s/(wg\.Wait\(\)\n)\t+gutil\.IdleAdd\(func\(\) \{ unrefFiles\(files\) \}\)\n/$1/	FilesReleasedWhenDone	--only FilesReleasedWhenDone
+no-stop-spin	internal/ui/io.go	s/\tdefer a\.stopSpin\(\)\n//	SpinnerCountsPushes	--only SpinnerCountsPushes
+first-file-only	internal/ui/app.go	s/for _, file := range files \{\n(\t+wg\.Go)/for _, file := range files[:1] {\n$1/	PushesGoToChosenPeer	--only PushesGoToChosenPeer

@@ -117,7 +117,7 @@ Two ghost variables exist only to state properties. `lastUsed` is the last node 
 
 - Two toggles at once, for example the tray and the menu.
 - Other Tailscale clients, the CLI, and admin exit node policy. Turning exit node use off elsewhere while Recommended is on makes Tailscale remember Recommended, and Previous can't undo that.
-- Exit node prefs across profile switches, logins, tailscaled restarts, and a node leaving the netmap. During a profile switch hold, `App.update` skips `showIPN`, so the menu's `use_exit_node` state still shows the old profile. How Trayscale loads and shows profiles across a switch is checked by `/verify-profiles-and-files`.
+- Exit node prefs across profile switches, logins, tailscaled restarts, and a node leaving the netmap. During a profile switch hold, `App.update` skips `showIPN`, so the menu's `use_exit_node` state still shows the old profile. How Trayscale loads and shows profiles across a switch is checked by `/verify-profiles`, and the switch hold by `/verify-switch-hold`.
 - What the UI shows about the exit node, including the tray's `Exit node` notification, which reads prefs once more after a turn on to name the node. The model stops at tailscaled's prefs. Whether the page switches show those prefs is checked by `/verify-switch-sync`.
 - Picking a node on a page while Recommended has no node. tailscaled drops the pick and turns exit node use off. The model includes that step, but no property covers it.
 
@@ -140,9 +140,24 @@ A longer path, the one that needs the `OffWhileWaiting` bound and no overlapping
 
 Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory.
 
+## Break tests
+
+```bash
+.agents/fv/run-breaks verify-exit-node-selection
+```
+
+Each line of `breaks.tsv` changes the real code in a scratch worktree and must make its property fail, which shows that the code facts catch the change:
+
+| Break test | Mutation | Must fail |
+|---|---|---|
+| `recommended-skips-auto` | Recommended never calls `useAutoExitNode` | `SelectionTakesEffect` |
+| `menu-ignores-setting` | the `use_exit_node` action always passes Previous | `SelectionTakesEffect` |
+| `keep-no-undo` | `keepPreviousExitNode` doesn't turn exit node use back off when it has no node to pin | `FailedTurnOnLeavesItOff` |
+| `previous-skips-keep` | Previous skips `keepPreviousExitNode` | `SelectionTakesEffect` |
+
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `9519976`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

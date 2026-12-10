@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runs TEST in ./PKG, a generated mirror test, with more random
+# sequences than a plain go test run. The first argument sets how many
+# (default 500).
+# usage: check-list-mirror [RUNS]
+set -euo pipefail
+
+RUNS=${1:-500}
+[[ $RUNS =~ ^[1-9][0-9]*$ ]] || { echo "usage: $(basename "$0") [RUNS]" >&2; exit 2; }
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-list-mirror"
+cd "$ROOT"
+
+cmd=(go test -count=1 -v -run '^TestListMirror$' ./internal/gobj)
+if [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+  command -v xvfb-run >/dev/null || { echo "error: no display and no xvfb-run." >&2; exit 2; }
+  cmd=(xvfb-run -a "${cmd[@]}")
+fi
+
+mkdir -p "$SKILL_DIR/out"
+log="$SKILL_DIR/out/test.out"
+status=0
+start=$SECONDS
+TRAYSCALE_MIRROR_RUNS=$RUNS "${cmd[@]}" >"$log" 2>&1 || status=$?
+
+if grep -q -- '--- SKIP' "$log"; then
+  echo "TOOL ERROR: TestListMirror skipped, so GTK did not start; see $log"
+  exit 2
+fi
+if grep -q -- '--- PASS: TestListMirror' "$log"; then
+  echo "PASS  TestListMirror ($RUNS sequences in $((SECONDS - start))s)"
+elif grep -q -- '--- FAIL: TestListMirror' "$log"; then
+  echo "FAIL  TestListMirror: $(grep -m1 -E '_test\.go:[0-9]+:' "$log" | sed 's/^ *//')"
+  status=1
+else
+  echo "TOOL ERROR: go test failed without a test result; see $log"
+  exit 2
+fi
+
+# Coverage drift: covered code changed since the sync commit in SKILL.md.
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the test against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+else
+  echo "warning: sync commit '$sync' from SKILL.md is not in this clone; cannot check coverage drift."
+fi
+exit $status

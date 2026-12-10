@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of steps in the GApplication::open file-send
+# workflow up to MAX_DEPTH against the real App.openFiles and
+# showSendFiles, with file pushes going to a fake LocalAPI.
+# usage: check-open-files [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-5} exec "$ROOT/.agents/fv/fv-harness" verify-open-files internal/ui TestFVOpenFiles "$@"

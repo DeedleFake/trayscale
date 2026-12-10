@@ -1,0 +1,12 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+self-hostname-cached	internal/ui/selfpage.go	s/!c\.init \|\| c\.hostname != hostname/!c.init/	SelfPageMatchesFresh	--only SelfPageMatchesFresh
+self-prefs-cached	internal/ui/selfpage.go	s/samePrefs := c\.init && status\.Prefs == c\.prefs/samePrefs := c.init/	SelfPageMatchesFresh	--only SelfPageMatchesFresh
+exit-subtitle-cached	internal/ui/selfpage.go	s/!c\.exitNodeRowInit \|\| c\.exitNodeSubtitle != subtitle/!c.exitNodeRowInit/	SelfPageMatchesFresh	--only SelfPageMatchesFresh
+self-bind-no-title	internal/ui/selfpage.go	s/\tif page\.ipn\.init \{\n\t\tstackPage\.SetTitle\(page\.ipn\.stackTitle\)\n\t\}\n//	SelfStackPageMatchesFresh	--only SelfStackPageMatchesFresh
+self-bind-no-badge	internal/ui/selfpage.go	s/(stackPage\.SetIconName\("computer-symbolic"\)\n)\tpage\.applyIncomingBadge\(\)\n/$1/	SelfStackPageMatchesFresh	--only SelfStackPageMatchesFresh
+peer-skip-ignores-files	internal/ui/peerpage.go	s/samePeer && c\.sendFile == sendFile && /samePeer && /	PeerPageMatchesFresh	--only PeerPageMatchesFresh
+peer-online-cached	internal/ui/peerpage.go	s/online := c\.online\n(\texitNodeOption := c\.exitNodeOption\n)\tif !samePeer \{/online := c.online\n$1\tif !c.init {/	PeerPageMatchesFresh	--only PeerPageMatchesFresh
+peer-last-seen-cached	internal/ui/peerpage.go	s/!c\.init \|\| !c\.lastSeen\.Equal\(lastSeen\)/!c.init/	PeerPageMatchesFresh	--only PeerPageMatchesFresh
+peer-rx-cached	internal/ui/peerpage.go	s/!c\.init \|\| c\.rxBytes != peer\.RxBytes/!c.init/	PeerPageMatchesFresh	--only PeerPageMatchesFresh
+peer-bind-no-attention	internal/ui/peerpage.go	s/\t\tstackPage\.SetNeedsAttention\(page\.ipn\.exitNode\)\n//	PeerStackPageMatchesFresh	--only PeerStackPageMatchesFresh
+peer-bind-no-icon	internal/ui/peerpage.go	s/\tif page\.iconName != "" \{\n\t\tstackPage\.SetIconName\(page\.iconName\)\n\t\} else \{\n\t\tpage\.updateIcon\(\)\n\t\}\n//	PeerStackPageMatchesFresh	--only PeerStackPageMatchesFresh

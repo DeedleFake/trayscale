@@ -1,0 +1,4 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+set-active-first	internal/ui/widgets.go	s/\tc\.sw\.SetState\(v\)\n\tc\.sw\.SetActive\(v\)\n/\tc.sw.SetActive(v)\n\tc.sw.SetState(v)\n/	NoCallFromUpdate	--only NoCallFromUpdate
+set-skips-unsynced	internal/ui/widgets.go	s/if c\.synced && c\.val == v \{/if c.val == v {/	SwitchShowsPref	--only SwitchShowsPref
+self-handler-same-state	internal/ui/selfpage.go	s/if s == sw\.GetState\(\) \{/if false \&\& s == sw.GetState() {/	NoCallFromUpdate	--only NoCallFromUpdate

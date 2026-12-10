@@ -1,0 +1,12 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+release-keeps-afterfunc-ref	internal/giofs/stream.go	s/\t\t\tc\.Unref\(\) \/\/ AfterFunc will never run; drop its reference\.\n//	RefsReleased	--only RefsReleased
+afterfunc-no-ref	internal/giofs/stream.go	s/\t\/\/ can.t free c while Cancel is still running on it\.\n\tc\.Ref\(\)\n/\t\/\/ can\x27t free c while Cancel is still running on it.\n/	crash	--only NoOverRelease
+afterfunc-no-cancel	internal/giofs/stream.go	s/\t\tc\.Cancel\(\)\n//	CancelReachesGIO	--only CancelReachesGIO
+release-ignores-stop	internal/giofs/stream.go	s/\t\tif stop\(\) \{/\t\tif stop(); true {/	crash	--only NoOverRelease
+reader-close-keeps-stream	internal/giofs/stream.go	s/\tr\.s\.Unref\(\)\n\tr\.s = nil\n/\tr.s.Unref()\n/	NoOverRelease	--only NoOverRelease
+file-close-keeps-gfile	internal/giofs/giofs.go	s/\t\tunref\(file\.file\)\n//	RefsReleased	--only RefsReleased
+dir-reader-no-ref	internal/giofs/reader.go	s/\tref\(file\)\n//	NoOverRelease	--only NoOverRelease
+open-dir-as-file	internal/giofs/giofs.go	s/dir := file\.file\.QueryFileType\(0, file\.c\) == gio\.GFileTypeDirectoryValue/dir := file.file.QueryFileType(0, file.c) != gio.GFileTypeDirectoryValue/	OpenWhileLive	--only OpenWhileLive
+release-no-stop	internal/giofs/stream.go	s/\t\tif stop\(\) \{/\t\t_ = stop\n\t\tif false {/	ReleaseStopsCancel	--only ReleaseStopsCancel
+reader-close-not-idempotent	internal/giofs/stream.go	s/\tif r\.s == nil \{\n\t\treturn nil\n\t\}\n\t_, err := r\.s\.Close/\t_, err := r.s.Close/	crash	--only CloseTwiceIsNoop
+closed-file-reads-eof	internal/giofs/giofs.go	s/(if file\.stream == nil \{\n\t\treturn 0, )fs\.ErrInvalid/${1}io.EOF/	ClosedFileRefuses	--only ClosedFileRefuses

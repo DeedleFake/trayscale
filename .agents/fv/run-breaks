@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Runs a verify skill's break tests. Each line of
+# .agents/skills/SKILL/breaks.tsv names one mutation of the real code and
+# the property it must break:
+#
+#   NAME<TAB>FILE<TAB>PERL<TAB>PROPERTY<TAB>CHECK ARGS
+#
+# PERL is a substitution run with perl -0777 -pe on FILE. For each line,
+# the mutation is applied to a scratch copy of the working tree, never to
+# the tree itself, and the skill's check script runs there with CHECK
+# ARGS. The break test passes when the mutation changed FILE and the
+# check printed a FAIL line naming PROPERTY. Lines starting with # are
+# comments.
+#
+# usage: run-breaks SKILL [NAME]
+set -euo pipefail
+
+SKILL=${1:?usage: run-breaks SKILL [NAME]}
+ONLY=${2:-}
+ROOT=$(git rev-parse --show-toplevel)
+TSV="$ROOT/.agents/skills/$SKILL/breaks.tsv"
+[[ -f $TSV ]] || { echo "error: $TSV not found" >&2; exit 2; }
+CHECK=$(find "$ROOT/.agents/skills/$SKILL/scripts" -maxdepth 1 -name 'check-*' -type f | head -n1)
+[[ -n $CHECK ]] || { echo "error: no check script in .agents/skills/$SKILL/scripts" >&2; exit 2; }
+CHECK=${CHECK#"$ROOT/"}
+OUT="$ROOT/.agents/skills/$SKILL/out/breaks"
+mkdir -p "$OUT"
+
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/trayscale-breaks.XXXXXX")
+cleanup() { git -C "$ROOT" worktree remove --force "$SCRATCH" >/dev/null 2>&1 || rm -rf "$SCRATCH"; }
+trap cleanup EXIT
+git -C "$ROOT" worktree add --quiet --detach "$SCRATCH" HEAD
+# Mirror the working tree, uncommitted changes included.
+(cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -C "$SCRATCH" -xf -
+
+pass=0 fail=0 start=$SECONDS
+while IFS=$'\t' read -r name file perl prop args; do
+  [[ -z $name || $name == \#* ]] && continue
+  [[ -n $ONLY && $name != "$ONLY" ]] && continue
+  cp "$ROOT/$file" "$SCRATCH/$file"
+  perl -0777 -i -pe "$perl" "$SCRATCH/$file"
+  if cmp -s "$ROOT/$file" "$SCRATCH/$file"; then
+    echo "BROKEN  $name: the mutation did not change $file"
+    fail=$((fail + 1))
+    continue
+  fi
+  log="$OUT/$name.log"
+  # shellcheck disable=SC2086
+  (cd "$SCRATCH" && FV_NO_CONTROLS=1 "./$CHECK" $args) >"$log" 2>&1 || true
+  cp "$ROOT/$file" "$SCRATCH/$file"
+  if grep -qE "^FAIL\b.*\b$prop\b" "$log"; then
+    echo "PASS  $name fails $prop"
+    pass=$((pass + 1))
+  else
+    echo "MISS  $name did not fail $prop (see $log)"
+    fail=$((fail + 1))
+  fi
+done <"$TSV"
+echo "$pass break tests failed their property, $fail did not, in $((SECONDS - start))s"
+(( fail == 0 ))

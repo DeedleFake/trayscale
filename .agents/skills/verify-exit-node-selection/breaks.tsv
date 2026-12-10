@@ -1,0 +1,5 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+recommended-skips-auto	internal/tsutil/client.go	s/err := useAutoExitNode\(ctx\)/err := error(nil)/	SelectionTakesEffect	--only SelectionTakesEffect
+menu-ignores-setting	internal/ui/app.go	s/tsutil\.SetUseExitNode\(ctx, s, a\.exitNodeSelection\(\)\)/tsutil.SetUseExitNode(ctx, s, tsutil.SelectPreviousExitNode)/	SelectionTakesEffect	--only SelectionTakesEffect
+keep-no-undo	internal/tsutil/client.go	s/return errors\.Join\(err, localClient\.SetUseExitNode\(ctx, false\)\)/return err/	FailedTurnOnLeavesItOff	--only FailedTurnOnLeavesItOff
+previous-skips-keep	internal/tsutil/client.go	s/return keepPreviousExitNode\(ctx\)/return nil/	SelectionTakesEffect	--only SelectionTakesEffect

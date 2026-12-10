@@ -1,11 +1,14 @@
 ---
 name: verify-connection
-description: Model-check that Trayscale's connection and login lifecycle keeps App.online, the status switch, and the offline page in step with tailscaled, clears engine and waiting state when offline, offers login instead of SetRunning when the node needs auth, always releases a SetRunning hold, resyncs after a tailscaled drop, and observes the BrowseToURL that StartLogin publishes, using a TLA+ model whose guards are read from the code. Use when a change touches Bus.Run, watch, watchOnce, publish, Next, Latest, or SetRunning, App.online, update, showIPN, setRunning, toggleConn, or login, MainWindow.setStatus or updateStatusSwitch, OfflinePage.NeedsAuthGroup, the tray's OnConnToggle, IPNStatus.Online or NeedsAuth, Start, Stop, or StartLogin, or the tailscale.com version, or when running /verify-connection.
+description: Check Trayscale's App lifecycle machine, its connection, login, offline, operator check, and work spinner state, with the shared TLA+ connection model and a Go harness that runs the real App.update, showIPN, spin, stopSpin, and onAppActivate. Use when a change touches showIPN, the IPNStatus, EngineStatus, or FileStatus cases of App.update, setRunning, toggleConn, login, spin, stopSpin, operatorCheck, onAppActivate, the window's close-request handler, MainWindow.setStatus or Update, OfflinePage.Update, or the tray's OnConnToggle, or when running /verify-connection.
 ---
 
 # Verify connection
 
-The model in `model/Connection.tla` checks that turning Tailscale on or off from the status switch or the tray leaves the window on the state tailscaled settled on, that disconnecting clears engine and waiting state, that a node in `NeedsLogin` is offered a login instead of `SetRunning(true)`, that a `SetRunning` hold always releases, that the UI resyncs after tailscaled drops and comes back, and that `App.login` opens the `BrowseToURL` tailscaled published for that attempt. TLC, the TLA+ model checker, tries every order of the steps below within the bounds. Tests only cover the orders someone wrote down.
+The App keeps `a.online`, the status switch, the offline page, and the tray in step with what tailscaled reports. Going offline clears the engine status and waiting files. The first online status checks that the user is Tailscale's operator. Connecting a node that needs a login offers one instead of calling `SetRunning(true)`. `spin` and `stopSpin` count saves and sends in flight for the window's work spinner. Two tools check it:
+
+- The TLA+ model in `.agents/fv/connection/` checks connecting, disconnecting, and logging in against the Bus, a dropped tailscaled, and the main thread. `MODEL.md` there describes it. This skill owns its App properties.
+- The Go harness in `harness/fv_lifecycle_test.go` runs the real App: `update` for each status, engine update, and file list, `spin` and `stopSpin` around each piece of work as `saveFile` and `pushFile` do, `onAppActivate` to open the window, and the window's own close request to close it. It tries every sequence of these up to the bound and runs the main loop until it is idle after each step. The model leaves out the operator check and the spinner, so the harness covers them.
 
 ## Run it
 
@@ -15,101 +18,84 @@ From the repo root:
 .agents/skills/verify-connection/scripts/check-connection
 ```
 
-It needs Java 11 or newer, `perl`, and `curl`. Without a system Java, `mise exec java@temurin-21 -- <command>` works. The first run downloads `tla2tools.jar` 1.7.4, the latest stable release, to `~/.cache/trayscale/` and checks its sha256. Set `TLA2TOOLS_JAR` to use another copy. A run takes about 30 seconds on 4 cores. `TLC_WORKERS=2` limits the cores it uses.
-
-To check one property alone, ignoring the known findings list:
-
-```bash
-.agents/skills/verify-connection/scripts/check-connection --only OfflineIdleAndCleared
-```
-
-Output and counterexamples go to `.agents/skills/verify-connection/out/`.
-
-Read every TLC result with the pstack `/statechart` skill. It shows each invariant violation as its shortest path in plain words, and when the check passes it draws how the system moves between states.
+It needs Go and GTK 4 with libadwaita, and for the model Java 11 or newer, `perl`, and `curl` (see `MODEL.md`). Without a display it runs the harness under `xvfb-run`. The model takes about 20 seconds and the harness about a minute. `--only PROPERTY` checks one property. `MAX_DEPTH` sets the harness bound (default 6). Output goes to `out/`.
 
 ## What it checks
 
-Each property is an invariant. `OfflineIdleAndCleared` is checked whenever the main thread has no updates left to apply. `DaemonReconnectResyncs` is checked once nothing is in flight and the watcher has caught up with whether tailscaled is reachable. The others are checked in every reachable state, or once a toggle or login attempt has finished, as noted.
+From the model:
 
 | Property | Plain meaning | Harm when broken |
 |---|---|---|
 | `OfflineIdleAndCleared` | When the UI is offline and the main thread has caught up, engine and waiting state are cleared, stale engine updates that arrived while offline were ignored, and the offline page's login group is shown only in `NeedsLogin`. | Reconnecting shows leftover peer stats or a waiting-file list from the previous session, or hides the Sign in control. |
 | `NeedsAuthPromptsLogin` | Toggling connect when `Latest` is `NeedsLogin` asks for auth rather than calling `SetRunning(true)`. | The switch pretends to connect, then nothing happens, or `tailscale up` runs with no way to log in. |
 | `LoginSeesBrowseURL` | Starting `App.login` reliably observes the `BrowseToURL` that tailscaled published for that attempt. | The login URL is sitting on the bus, the 10s wait times out, and the user sees "Failed to start login" instead of a browser. |
-| `SetRunningHoldReleases` | A `SetRunning` hold always releases, and after a failed call has settled the status switch matches the shown state. | The UI stays on a suppressed in-between status, or the switch stays flipped after a failed start or stop. |
-| `DaemonReconnectResyncs` | When tailscaled drops and comes back, `Bus` reconnects and `App.online` converges to the daemon's real state. | The window keeps showing "connected" after tailscaled is gone, or stays offline after it is back. |
-| `NoDeadlock` | A finished `SetRunning` call never leaves publishing held. | Status updates stop reaching the UI. |
+
+From the harness:
+
+| Property | Plain meaning | Harm when broken |
+|---|---|---|
+| `OnlineMatchesStatus` | `a.online` is true exactly when the last status is `Running`. | Actions, pages, and notifications follow a state tailscaled left. |
+| `OfflineClearsEngine` | While offline, there is no engine status. | The window shows peers' traffic from before the disconnect. |
+| `OfflineClearsWaiting` | While offline, there is no waiting-files list. | See Findings. |
+| `OperatorCheckedOnce` | The operator check runs on the first online status and never again. | The operator dialog never shows, or shows on every reconnect. |
+| `SpinCountsWork` | `spinnum` equals the saves and sends in flight. | The spinner spins forever or stops while work runs. |
+| `SpinnerShowsWork` | While the window is open, the work spinner is visible exactly when work is in flight. | The window hides a save in progress, or shows one that finished. |
+| `SpinnerShownOnOpen` | A window opened while work is in flight shows the spinner before the next `spin` or `stopSpin`. | See Findings. |
+| `WindowFollowsStatus` | An open window shows the last status tailscaled reported. | The window shows a stale connection state. |
 
 ## Read the result
 
-- `PASS` lists every property that held in every reachable state.
-- `FAIL <property>` means a new break. Open the `.out` file it names. Its `State N:` lines are the steps, and the variables under each step show what changed.
-- `KNOWN FINDING still present` is expected for the finding below. The check exits 0 when only that fails.
-- `FIXED? <property> now passes` means the model no longer finds that break. Confirm the fix in the code with a test, since a code fact can flip without the bug being gone. Then remove the entry from `KNOWN_FINDINGS` in the script and from Findings below. The check exits 1 until you do. A broken guard can also remove the finding's path, so a `FIXED?` next to a `FAIL` means the `FAIL` comes first.
-- `TOOL ERROR` means TLC did not finish. Read the `.out` file. It is usually a model syntax or type error.
+- `PASS` lists the properties that held. For the model, in every reachable state of that run. For the harness, after every sequence of steps up to the bound.
+- `FAIL <property>` is a new break. For the model, open the `.out` file it names and read it with `/statechart`. For the harness, the lines under it are the shortest sequence of steps that breaks it.
+- `KNOWN FINDING still present` is expected for the findings below. The check exits 0 when only those fail.
+- `FIXED? <property> now passes` means a known finding is gone. Confirm the fix with a test, then remove the finding here and from the known list. The check exits 1 until you do.
+- `TOOL ERROR` means a tool did not finish: TLC, or a harness that skipped or did not build. Read the file it names.
+- `covered code changed since sync commit` lists the files below that changed. Recheck the model and harness against them, then move the sync commit.
 
-The script prints `code facts` first. Each is a model constant read from the code by a regex in `scripts/check-connection`. The last column is the first property TLC reports with that fact alone FALSE and the known findings' causes removed.
+## Bounds
 
-| Constant | TRUE when the code has | Fails without it |
+The harness explores up to `MAX_DEPTH` steps (default 6) from eleven operations: five statuses (`Running` as the operator and as another user, `Stopped`, `NeedsLogin`, and `NoState` without `WantRunning` as after a drop), an engine update, a file list, work starting and finishing, and the window opening and closing. The application is not registered, so `notify` returns early and the notifications on an online change are not checked. The model's bounds are in `MODEL.md`.
+
+Not covered by either tool: `App.Run`'s startup (`hideWindow`, `Hold`, and the remote instance path, which `startup_test.go` covers) and `showChangeControlServer`.
+
+## Break tests
+
+```bash
+.agents/fv/run-breaks verify-connection
+```
+
+Each line of `breaks.tsv` changes the real code in a scratch worktree and must make its property fail:
+
+| Break test | Mutation | Must fail |
 |---|---|---|
-| `OfflineClearsEngine` | `showIPN` sets `a.engine = nil` when `!online` | `OfflineIdleAndCleared` |
-| `OfflineClearsWaiting` | `showIPN` sets `a.waiting = nil` when `!online` | `OfflineIdleAndCleared` |
-| `OfflineIgnoresEngine` | the `EngineStatus` case of `App.update` returns if `!a.online` | `OfflineIdleAndCleared` |
-| `WindowClearsEngine` | `MainWindow.Update` sets `win.engine = nil` when the status is not online | `OfflineIdleAndCleared` |
-| `NeedsAuthPrompts` | `setRunning` offers a login confirmation instead of `SetRunning` when `NeedsAuth()`, and `NeedsAuth` is `State == NeedsLogin` | `NeedsAuthPromptsLogin` |
-| `LoginWaitsAfterStart` | `login` calls `StartLogin`, then `a.bus.Next`, or `WaitBrowseURL` runs `fn` before taking a cursor. FALSE is the subscribe-first order in `WaitBrowseURL` | none: `LoginSeesBrowseURL` holds when this is FALSE |
-| `SetRunningHolds` | `SetRunning` sends `holds <- 1` before `run` and `holds <- -1` after, and `Run` publishes only while `holds == 0` | none in these bounds: publishing the steps on the way still settles on the same state |
-| `SetRunningResendsOnFail` | `SetRunning` queues `resend` when `run` returns an error | `SetRunningHoldReleases`: the switch stays flipped after a failed start that published nothing |
-| `WatchSendsNoState` | `watch` sends a synthetic `NoState` when the bus connection drops | `DaemonReconnectResyncs` |
-| `FilesGatedOnline` | `Files` only pushes a list when `Bus.latest` is online | `OfflineIdleAndCleared` |
+| `double-spin` | `spin` adds 2 | `SpinCountsWork` |
+| `stop-spin-shows` | `stopSpin` always shows the spinner | `SpinnerShowsWork` |
+| `no-operator-latch` | `showIPN` never sets `operatorCheck` | `OperatorCheckedOnce` |
+| `online-stale` | `showIPN` never updates `a.online` | `OnlineMatchesStatus` |
+| `offline-keeps-engine` | `showIPN` keeps `a.engine` when offline | `OfflineClearsEngine` |
+| `window-misses-status` | `showIPN` doesn't update the open window | `WindowFollowsStatus` |
+| `model-offline-keeps-engine` | as `offline-keeps-engine`, in the model | `OfflineIdleAndCleared` |
+| `model-no-auth-prompt` | `setRunning` never offers a login for `NeedsLogin` | `NeedsAuthPromptsLogin` |
 
-A regex checks the shape of one guard. It does not see a new code path that changes what the guard means. Model such a path as a new action before trusting a pass.
+## Findings
 
-The `AtomicUI` constant is not a code fact. The check sets it FALSE, so each `IdleAdd` is its own step. Set it TRUE only when drawing a chart of the same model: the window then updates in the same step as the publish, which is what the user sees, and the state space shrinks.
+**A files list pushed just after going offline stays shown** (`OfflineClearsWaiting` in the harness, `OfflineIdleAndCleared` in the model). `showIPN` clears `a.waiting` when a status goes offline, but the `FileStatus` case of `App.update` has no online check. `Files.run` reads `Bus.latest` before its check, then `drain` and `push` run without a lock against `Bus.Run`. If the bus fires `changeState` and publishes `Stopped` after `drain` returns and before `push` calls `New`, the main loop gets the offline status first and the files list second. `Files` then resets without pushing an empty list, so `a.waiting` and the self page keep that list while offline, and `maybeAutoSaveFiles` can try to save from it. The harness found it as tailscaled reporting `Stopped` and then a list arriving. The model finds it as `FilesDrains`, an offline `BusPublishes`, then `FileArrives`, and its control, `MaxFiles = 0`, checks the rest of `OfflineIdleAndCleared` without lists. Reading `Bus.Run` (signals fire before `publish`), `filesRun.run`, `drain`, and `push` confirms the window; it is narrow and has not been seen on a desktop.
 
-When a check fails, compare the facts with a run on `master`:
+**A window opened during a save or send hides the work spinner** (`SpinnerShownOnOpen`). Start an auto-save or a send with the window closed, then open the window: `spin` ran before the window existed, `NewMainWindow` builds the spinner hidden from `mainwindow.ui`, and nothing sets it from `a.spinnum` until the next `spin` or `stopSpin`. The shortest path is a save starting and then the window opening. The harness found it, and reading `spin`, `stopSpin`, `onAppActivate`, and `mainwindow.ui` confirms that only `spin` and `stopSpin` set the spinner's visibility.
 
-1. A fact flipped, and the change meant to remove or move that guard. If the guard is gone, the failure is real. Report the counterexample. If the guard moved or was renamed, update its regex and rerun.
-2. A fact flipped by accident, for example after a reformat. Fix the regex so it matches the same guard.
-3. No fact changed, but a property fails. The change altered behavior that the model describes as fixed. Find the action in the table below, compare it with the new code, and update the model to match the code. Never loosen a property to make it pass.
+## Keep it in step
 
-## Where the model comes from
+Sync commit: `9519976`
 
-Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`. Each `gutil.IdleAdd` callback is one step, and they run in the order they were added, so the model keeps them in one queue, `mainQ`. Comments in the model give the file and line of each step: `bus`, `app`, `win`, `off`, `tray`, `poll`, `tc`, `files`, and `gutil` are `internal/tsutil/bus.go`, `internal/ui/app.go`, `mainwindow.go`, `offlinepage.go`, `internal/tray/tray.go`, `internal/tsutil/poller.go`, `client.go`, `files.go`, and `internal/gutil/data.go`. `ll` and `lapi` are tailscale.com's `ipn/ipnlocal/local.go` and `client/local/local.go` at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
+Move the sync commit only after you confirm, at the new commit, that the model's App actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-| Model action | Code |
-|---|---|
-| `UserToggles` | The window's status switch (`setStatus` → `setRunning`) or the tray's `OnConnToggle` (`toggleConn` → `setRunning`). `setRunning` reads `Latest`. If that is `NeedsLogin`, it offers a confirmation and does not call `SetRunning`. The switch is turned back when it didn't try (`!sent`). |
-| `SetRunningFinishes` | `Bus.SetRunning` running `tailscale up` or `down`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `up` are overwritten in `pending`. |
-| `SetRunningQueuesResend` | After the hold is released, a failed call queues `resend` so `New` is passed the last published status again. |
-| `BusPublishes` | `Bus.publish`: it swaps `b.latest`, its `New` does `IdleAdd(a.update)`, and it fires `changePublished`. It waits while `SetRunning` holds publishing. Engine updates are not held. |
-| `BusResends` | The `resend` arm of `Run`: `New(latest)` again, without `changePublished`. |
-| `AppUpdates` | One `IdleAdd` callback: `showIPN`, an ignored or kept engine update, or a waiting-file list. |
-| `LoginStarts`, `UserConfirmsLogin` | `App.login`, including from the confirmation's Accept. It calls `Bus.WaitBrowseURL`, which takes a cursor and then `StartLogin`. `StartLoginInteractive` either pops an existing auth URL under `b.mu` before the RPC returns, or asks control for one. |
-| `LoginSubscribes` | `a.bus.Next` after `StartLogin` returns, only when `LoginWaitsAfterStart`. The current code subscribes first, so this action is disabled. |
-| `LoginSeesStatus` | `Next` returning the latest published status; a non-empty `BrowseToURL` opens it. |
-| `LoginTimesOut` | The 10s context on `login` running out while nothing still in flight would unblock `Next`. |
-| `DaemonOffersURL` | Control sending an auth URL after `cc.Login`. |
-| `ControlRemovesNode` | Control reporting that this node was removed from the tailnet. tailscaled forgets the node and goes from `Running` to `NeedsLogin`, and notifies. |
-| `DaemonDrops`, `WatchReportsDown` | `watchOnce` failing, then `watch` sending a synthetic `NoState` with empty prefs, so a profile `switchHold` does not hold it. |
-| `DaemonReturns`, `WatchReconnects` | tailscaled is reachable again, `watchOnce` remakes the connection, and the initial state notify is published. |
-| `EngineArrives` | `NewEngine` → `IdleAdd`, not held. |
-| `FileArrives` | `Files.push`, only while `Bus.latest` is online. |
-
-The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning`. A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
-
-## Coverage
-
-Sync commit: `0da34f0`
-
-Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
-
-- `internal/tsutil/bus.go`: `Bus.Run`, `watch`, `watchOnce`, `publish`, `Next`, `WaitBrowseURL`, `cursor`, `Latest`, `SetRunning`, `fire`
-- `internal/tsutil/poller.go`: `IPNStatus.Online`, `IPNStatus.NeedsAuth`, `IPNStatus.copy`
-- `internal/tsutil/client.go`: `Start`, `Stop`, `StartLogin`
-- `internal/tsutil/files.go`: `filesRun.online`, `filesRun.push`
-- `internal/ui/app.go`: `App.update`, `showIPN`, `setRunning`, `toggleConn`, `login`, `App.Run` (`New` and `NewEngine` via `IdleAdd`)
+- `internal/ui/app.go`: `App.update`, `showIPN`, `spin`, `stopSpin`, `setRunning`, `toggleConn`, `login`, `onAppActivate`, `App.Run` (`New` and `NewEngine` via `IdleAdd`)
 - `internal/ui/mainwindow.go`: `setStatus`, `MainWindow.Update`, `updateStatusSwitch`
+- `internal/ui/mainwindow.ui`: `WorkSpinner`
 - `internal/ui/offlinepage.go`: `OfflinePage.Update`, `NeedsAuthGroup`
+- `internal/tsutil/poller.go`: `IPNStatus.Online`, `IPNStatus.NeedsAuth`, `IPNStatus.OperatorIsCurrent`
+- `internal/tsutil/client.go`: `StartLogin`
+- `internal/tsutil/bus.go`: `WaitBrowseURL`, `Next`
+- `internal/tsutil/files.go`: `filesRun` (`run`, `drain`, `online`, `push`)
 - `internal/tray/tray.go`: `OnConnToggle`
 - `go.mod`: the `tailscale.com` version

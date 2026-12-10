@@ -1,0 +1,11 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+start-twice	internal/tray/tray.go	s/\tif t\.item != nil \{\n\t\treturn nil\n\t\}\n\n\tt\.m\.Lock\(\)/\tt.m.Lock()/	OneItemWhileOn	--only OneItemWhileOn
+no-exit-icon	internal/tray/tray.go	s/\tif status\.ExitNodeActive\(\) \{\n\t\treturn &statusIconExitNode\n\t\}\n//	IconMatchesStatus	--only IconMatchesStatus
+conn-key-ignores-switching	internal/tray/tray.go	s/t\.dirty\(connToggleHandle, connToggleLabel, t\.switching\)/t.dirty(connToggleHandle, connToggleLabel)/	ItemsMatchStatus	--only ItemsMatchStatus
+switching-no-replay	internal/tray/tray.go	s/\tif t\.last != nil \{\n\t\tt\.update\(t\.last\)\n\t\}\n//	ItemsMatchStatus	--only ItemsMatchStatus
+rebuild-on-length-only	internal/tray/tray.go	s/!slices\.Equal\(t\.accountIDs, ids\)/len(t.accountIDs) != len(ids)/	AccountMenuMatchesProfiles	--only AccountMenuMatchesProfiles
+labels-not-updated	internal/tray/tray.go	s/\t\tt\.profileItems\[p\.ID\]\.SetProps\(tray\.MenuItemLabel\(label\)\)\n//	AccountMenuMatchesProfiles	--only AccountMenuMatchesProfiles
+clear-keeps-submenu	internal/tray/tray.go	s/\t\tt\.accountItem\.Remove\(\)\n//	AccountMenuMatchesProfiles	--only AccountMenuMatchesProfiles
+no-move-before-quit	internal/tray/tray.go	s/\tif t\.quitSep != nil \{\n\t\tt\.accountItem\.MoveBefore\(t\.quitSep\)\n\t\}\n//	AccountMenuPlaced	--only AccountMenuPlaced
+account-ignores-hold	internal/tray/tray.go	s/\t\tt\.accountItem\.SetProps\(tray\.MenuItemEnabled\(!switching\)\)\n//	AccountMenuDisabledWhileHeld	--only AccountMenuDisabledWhileHeld
+old-radio-kept	internal/tray/tray.go	s/\t\told\.SetProps\(tray\.MenuItemToggleState\(tray\.Off\)\)\n//	CurrentProfileChecked	--only CurrentProfileChecked

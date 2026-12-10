@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Runs the real listmodels.UpdateStrings, locale.SanitizeEnvironment,
+# and metadata.ReleaseNotes on every input up to the bounds in SKILL.md
+# and checks each against its documented promise.
+# usage: check-local-machines [--only PROPERTY]
+set -uo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+H="$ROOT/.agents/fv/fv-harness"
+only=
+if [[ ${1:-} == --only ]]; then only=${2:?usage: check-local-machines [--only PROPERTY]}; fi
+
+# PACKAGE TEST PROPERTIES...
+runs=(
+  "internal/listmodels TestFVUpdateStrings StringsMatchDoc KeptEntriesNotReplaced SequenceReadOnce"
+  "internal/locale TestFVSanitizeEnvironment LibcLoadsLocale UILanguageKept NoopWhenSupported"
+  "internal/metadata TestFVReleaseNotes NewestReleaseVersion NewestReleaseNotes"
+)
+
+code=0 ran=0
+for r in "${runs[@]}"; do
+  read -r pkg test props <<<"$r"
+  args=()
+  if [[ -n $only ]]; then
+    [[ " $props " == *" $only "* ]] || continue
+    args=(--only "$only")
+  fi
+  ran=1
+  echo "== $pkg $test"
+  "$H" verify-local-machines "$pkg" "$test" "${args[@]}"
+  c=$?
+  (( c > code )) && code=$c
+done
+if (( ! ran )); then
+  echo "error: $only is not a property of verify-local-machines" >&2
+  exit 2
+fi
+exit $code

@@ -1,0 +1,9 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+stale-timer-ends-hold	internal/ui/switchhold.go	s/if s == nil \|\| gen != h\.gen \{/if s == nil {/	StaleTimerIgnored	--only StaleTimerIgnored
+start-every-offer	internal/ui/switchhold.go	s/start = h\.held == nil/start = true/	StartOncePerHold	--only StartOncePerHold
+hold-without-want-running	internal/ui/switchhold.go	s/ && s\.Prefs\.WantRunning\(\)//	HoldOnlySwitching	--only HoldOnlySwitching
+expire-keeps-hold	internal/ui/switchhold.go	s/\th\.held = nil\n\treturn s\n/\treturn s\n/	ActiveMatchesHold	--only ActiveMatchesHold
+never-hold	internal/ui/app.go	s/a\.hold\.offer\(a\.online, status\)/a.hold.offer(false, status)/	SwitchStaysConnected	--run profiles
+hold-never-reenables	internal/ui/app.go	s/\t\tif wasHeld \{\n\t\t\ta\.setSwitching\(false\)\n\t\t\}\n//	HoldEnds	--run profiles
+actions-ignore-hold	internal/ui/app.go	s/usable := a\.online && !a\.hold\.active\(\)/usable := a.online/	HeldStateDisabled	--run profiles
+model-sync-skips-empty	internal/ui/app.go	s/(\t\ta\.win\.Update\(a\.waiting\)\n)\t\} else \{\n\t\ta\.win\.Update\(&tsutil\.FileStatus\{\}\)\n\t\}/$1\t}/	NoStaleRowsWithoutList	--run autosave

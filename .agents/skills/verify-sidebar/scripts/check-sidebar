@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Checks MainWindow's sidebar two ways. scripts/mirror runs the
+# generated TestSidebarMirror with RUNS random sequences. The Go harness
+# explores every sequence of peer search input and the window opening
+# and closing up to MAX_DEPTH against the real App.
+# usage: check-sidebar [RUNS] [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+DIR="$ROOT/.agents/skills/verify-sidebar"
+HARNESS=(TestFVPeerSearch ButtonMatchesBar ClosedSearchClears QueryMatchesEntry StackFollowsQuery ShownPageVisible)
+runs=500 only=
+while (( $# )); do
+  case $1 in
+    --only) only=${2:-}; shift 2 ;;
+    *) runs=$1; shift ;;
+  esac
+done
+status=0
+if [[ -z $only || $only == TestSidebarMirror ]]; then
+  "$DIR/scripts/mirror" "$runs" || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]]; then
+  FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-4} "$ROOT/.agents/fv/fv-harness" verify-sidebar internal/ui "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

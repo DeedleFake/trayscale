@@ -1,0 +1,11 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+strings-forward-removal	internal/listmodels/listmodels.go	s/range StringsBackward\(m\) \{\n\t\tif state/range StringsForward(m) {\n\t\tif state/	StringsMatchDoc	--only StringsMatchDoc
+strings-duplicate-append	internal/listmodels/listmodels.go	s/\t\tif state\[v\] == inModel \{\n\t\t\tcontinue\n\t\t\}\n\t\tstate\[v\] = inModel\n\t\tm\.Append/\t\tstate[v] = inModel\n\t\tm.Append/	StringsMatchDoc	--only StringsMatchDoc
+strings-recreate-kept	internal/listmodels/listmodels.go	s/if state\[v\] == unwanted \{/if state[v] != inModel {/	KeptEntriesNotReplaced	--only KeptEntriesNotReplaced
+strings-read-twice	internal/listmodels/listmodels.go	s/want := slices\.Collect\(s\)/want := slices.Collect(s)\n\t_ = slices.Collect(s)/	SequenceReadOnce	--only SequenceReadOnce
+locale-no-lc-all	internal/locale/locale.go	s/\t_ = os\.Setenv\("LC_ALL", fallback\)\n//	LibcLoadsLocale	--only LibcLoadsLocale
+locale-no-language-copy	internal/locale/locale.go	s/_ = os\.Setenv\("LANGUAGE", lang\)/_ = lang/	UILanguageKept	--only UILanguageKept
+locale-always-sanitize	internal/locale/locale.go	s/if !needsLocaleSanitize\(\) \{/if false {/	NoopWhenSupported	--only NoopWhenSupported
+notes-no-stop	internal/metadata/metadata.go	s/\t\t\t\tbreak loop\n/\t\t\t\tcontinue loop\n/	NewestReleaseVersion	--only NewestReleaseVersion
+notes-stop-at-app-description	internal/metadata/metadata.go	s/if release != "" && t\.Name\.Local == "description" \{/if t.Name.Local == "description" {/	NewestReleaseVersion	--only NewestReleaseVersion
+notes-drop-text	internal/metadata/metadata.go	s/\t\tw\.Write\(t\)\n//	NewestReleaseNotes	--only NewestReleaseNotes

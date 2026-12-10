@@ -1,0 +1,11 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+finalize-keeps-entry	internal/gutil/dispatch.go	s/\tdelete\(objs\.m, obj\)\n//	FinalizeDropsEntry	--only FinalizeDropsEntry
+finalizers-skipped	internal/gutil/dispatch.go	s/\t\t\tf\(\)\n/\t\t\t_ = f\n/	FinalizersRunOnce	--only FinalizersRunOnce
+handlers-prepended	internal/gutil/dispatch.go	s/h\.handlers\[key\] = append\(h\.handlers\[key\], fn\)/h.handlers[key] = append([]reflect.Value{fn}, h.handlers[key]...)/	HandlersRunInOrder	--only HandlersRunInOrder
+connect-every-handler	internal/gutil/dispatch.go	s/\tif !addHandler\(obj, key, reflect\.ValueOf\(fn\)\) \{\n\t\treturn\n\t\}/\taddHandler(obj, key, reflect.ValueOf(fn))/	HandlersRunInOrder	--only HandlersRunInOrder
+handlers-by-key-only	internal/gutil/dispatch.go	s/return dispatch\(t, handlers\(instancePtr\(args\[0\]\), key\), args\)/var hs []reflect.Value; objs.Lock(); for _, h := range objs.m { hs = append(hs, h.handlers[key]...) }; objs.Unlock(); return dispatch(t, hs, args)/	HandlersRunInOrder	--only HandlersRunInOrder
+shared-per-connect	internal/gutil/dispatch.go	s/\tif f, ok := shared\.m\[key\]; ok \{\n\t\treturn f\.\(\*T\)\n\t\}\n//	CallbackSlotsBounded	--only CallbackSlotsBounded
+idle-keeps-data	internal/gutil/data.go	s/\tRelease\[func\(\)\]\(id\)\(\)/\tHeld[func()](id)()/	DataReleased	--only DataReleased
+idle-runs-twice	internal/gutil/data.go	s/\tRelease\[func\(\)\]\(id\)\(\)/\tf := Release[func()](id)\n\tf()\n\tf()/	IdleRunsOnceInOrder	--only IdleRunsOnceInOrder
+freedata-noop	internal/gutil/data.go	s/var FreeData glib\.DestroyNotify = func\(id uintptr\) \{\n\tdata\.Lock\(\)\n\tdefer data\.Unlock\(\)\n\tdelete\(data\.m, id\)/var FreeData glib.DestroyNotify = func(id uintptr) {/	DataReleased	--only DataReleased
+notify-new-callback	internal/gutil/dispatch.go	s/glib\.NewCallback\(cb\)/glib.NewCallback(func() *func(uintptr, uintptr, uintptr) { f := *cb; return \&f }())/	CallbackSlotsBounded	--only CallbackSlotsBounded

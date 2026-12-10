@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of tailnet changes up to MAX_DEPTH against the
+# real SelfPage and PeerPage, and after each step compares what each
+# page shows with a page built fresh from the same statuses.
+# usage: check-page-caches [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-3} exec "$ROOT/.agents/fv/fv-harness" verify-page-caches internal/ui TestFVPageCaches "$@"

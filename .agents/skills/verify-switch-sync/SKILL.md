@@ -94,11 +94,25 @@ GtkSwitch's side, read from `gtk/gtkswitch.c` at GTK 4.0.0 and 4.18.6 and confir
 - Two switches at once. Turning a peer or Mullvad switch on also turns `Advertise exit node` off, which only reaches the self page's switch through a later status.
 - A click whose animation is cut short by a status update. GTK ends the animation, so that click does nothing, which the model allows but no property checks.
 - `Bus.SetRunning` holding publishing during `tailscale up` and `down`. The model has no hold.
-- Whether the rest of a page shows the right status. `/verify-ui-mirrors` checks the sidebar and peer page chrome.
+- Whether the rest of a page shows the right status. `/verify-sidebar` checks the sidebar, and `/verify-page-caches` the self and peer pages.
+
+## Break tests
+
+```bash
+.agents/fv/run-breaks verify-switch-sync
+```
+
+Each line of `breaks.tsv` changes the real code in a scratch worktree and must make its property fail, which shows that the code facts catch the change:
+
+| Break test | Mutation | Must fail |
+|---|---|---|
+| `set-active-first` | `cachedSwitch.set` calls `SetActive` before `SetState` | `NoCallFromUpdate` |
+| `set-skips-unsynced` | `set` skips whenever the value is unchanged, synced or not | `SwitchShowsPref` |
+| `self-handler-same-state` | the self page's handler drops its same-state guard | `NoCallFromUpdate` |
 
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `9519976`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

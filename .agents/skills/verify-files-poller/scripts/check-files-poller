@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Checks the Taildrop waiting-files poller two ways. The TLA+ model in
+# .agents/fv/profiles-and-files checks the list Files pushes against Bus,
+# profile switches, and tailscaled. The Go harness explores every
+# sequence of check results, refreshes, and resets up to MAX_DEPTH
+# against the real filesRun, which covers failed checks, their backoff,
+# and Taildrop being off.
+# usage: check-files-poller [--only PROPERTY] [--run RUN]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+HARNESS=(TestFVFilesRun FailedCheckPushesNothing BackoffStops NoTaildropWaits CheckOnlyWhenAsked)
+only= args=("$@")
+[[ ${1:-} == --only ]] && only=${2:-}
+status=0
+if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  ( SKILL=verify-files-poller; source "$ROOT/.agents/fv/profiles-and-files/check.sh" "${args[@]}"; pf_main ) || status=$?
+fi
+if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]] && [[ " ${args[*]} " != *" --run "* ]]; then
+  FV_MAX_DEPTH=${MAX_DEPTH:-8} "$ROOT/.agents/fv/fv-harness" verify-files-poller internal/tsutil "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+exit $status

@@ -1,0 +1,5 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+no-items-changed	internal/gobj/list.go	s/\t+l\.store\.ItemsChanged\(uint32\(i\), 1, 1\)\n//	TestListMirror	50
+no-trailing-splice	internal/gobj/list.go	s/(l\.entries = l\.entries\[:i\]\n)\t+l\.store\.Splice\(uint32\(i\), uint32\(n-i\), nil, 0\)\n/$1/	TestListMirror	50
+replace-changed-item	internal/gobj/list.go	s/\t\t\tmatched = true\n/\t\t\tmatched = l.entries[i].val == v\n/	TestListMirror	50
+unref-keeps-store	internal/gobj/list.go	s/(l\.entries = nil\n)\tl\.store\.Unref\(\)\n/$1/	TestListMirror	50

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of profile lists from tailscaled and picks in
+# the window's profile drop-down up to MAX_DEPTH against the real App and
+# MainWindow, with profile switches going to a fake LocalAPI.
+# usage: check-profile-dropdown [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-4} exec "$ROOT/.agents/fv/fv-harness" verify-profile-dropdown internal/ui TestFVProfileDropDown "$@"

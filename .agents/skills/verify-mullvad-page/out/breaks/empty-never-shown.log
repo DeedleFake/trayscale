@@ -1,0 +1,7 @@
+FAIL  EmptyOnlyWithoutMatches
+    empty label shown = false, list shown = true, want empty = true for ["301"]
+    the user searches for 301
+checked 43 property evaluations
+harness ran in 7s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/mullvadpage.go

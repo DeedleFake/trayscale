@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of Mullvad exit node changes, searches, and
+# Reveal calls up to MAX_DEPTH against the real MullvadPage in a window,
+# and compares its GTK rows with the nodes in the latest status.
+# usage: check-mullvad-page [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-3} exec "$ROOT/.agents/fv/fv-harness" verify-mullvad-page internal/ui TestFVMullvadPage "$@"

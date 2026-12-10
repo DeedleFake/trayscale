@@ -1,0 +1,10 @@
+# NAME	FILE	PERL	PROPERTY	CHECK ARGS
+no-sweep	internal/ui/mullvadpage.go	s/\t\t\tpage\.removeNodeRow\(row\)\n//	GroupedByCountry	--only GroupedByCountry
+empty-country-kept	internal/ui/mullvadpage.go	s/\t\tpage\.LocationList\.Remove\(&loc\.Widget\)\n//	GroupedByCountry	--only GroupedByCountry
+old-country-still-marked	internal/ui/mullvadpage.go	s/\t\t\told\.SetSubtitle\(""\)\n//	GroupedByCountry	--only GroupedByCountry
+never-flat	internal/ui/mullvadpage.go	s/(func \(page \*MullvadPage\) setNodeFlat\(node \*mullvadExitNodeRow, flat bool\) \{\n)/${1}\treturn\n/	SearchListsMatches	--only SearchListsMatches
+short-search-title	internal/ui/mullvadpage.go	s/\tif searching \{\n\t\ttitle = mullvadLongLocationName\(loc\)\n\t\}\n//	SearchListsMatches	--only SearchListsMatches
+empty-never-shown	internal/ui/mullvadpage.go	s/empty := searching && !anyMatch/empty := searching && !anyMatch && false/	EmptyOnlyWithoutMatches	--only EmptyOnlyWithoutMatches
+stack-title-stale	internal/ui/mullvadpage.go	s/(page\.stackTitle = title\n)\t\tif page\.stackPage != nil \{\n\t\t\tpage\.stackPage\.SetTitle\(title\)\n\t\t\}\n/$1/	StackPageFollowsExitNode	--only StackPageFollowsExitNode
+reveal-keeps-search	internal/ui/mullvadpage.go	s/\tif page\.searching\(\) \{\n\t\tpage\.SearchEntry\.SetText\(""\)\n\t\tpage\.setQuery\(""\)\n\t\}\n//	RevealShowsNode	--only RevealShowsNode
+reveal-no-expand	internal/ui/mullvadpage.go	s/\t\tloc\.SetExpanded\(true\)\n//	RevealShowsNode	--only RevealShowsNode

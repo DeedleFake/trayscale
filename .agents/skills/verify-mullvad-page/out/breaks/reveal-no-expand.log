@@ -1,0 +1,7 @@
+FAIL  RevealShowsNode
+    after Reveal(n2): search "", expanded false, focus on "n2"
+    the app reveals n2
+checked 57 property evaluations
+harness ran in 15s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/mullvadpage.go

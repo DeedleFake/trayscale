@@ -1,0 +1,7 @@
+FAIL  SearchListsMatches
+    search ["usa"] shows [n2|Chicago, IL|us-chi-wg-001 n1|New York, NY|us-nyc-wg-001], want [n2|🇺🇸 Chicago, IL, USA|us-chi-wg-001 n1|🇺🇸 New York, NY, USA|us-nyc-wg-001]
+    the user searches for usa
+checked 41 property evaluations
+harness ran in 15s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/mullvadpage.go

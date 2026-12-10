@@ -1,0 +1,8 @@
+FAIL  CurrentProfileChecked
+    checked [alice bob], want [bob]
+    profiles A and B, A current
+    profiles A and B, B current
+checked 1148 property evaluations
+harness ran in 30s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/tray/tray.go

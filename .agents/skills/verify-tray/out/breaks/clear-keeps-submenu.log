@@ -1,0 +1,8 @@
+FAIL  AccountMenuMatchesProfiles
+    Switch account shown with 1 profiles
+    profiles A and B, A current
+    profile A alone
+checked 1199 property evaluations
+harness ran in 31s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/tray/tray.go

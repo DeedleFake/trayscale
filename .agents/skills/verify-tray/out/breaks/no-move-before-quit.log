@@ -1,0 +1,7 @@
+FAIL  AccountMenuPlaced
+    Switch account at 7 of [{Show true} {--- true} {Connect true} {Enable exit node false} {This machine: Not connected false} {--- true} {Quit true} {Switch account true}], not just above the Quit separator
+    profiles A and B, A current
+checked 53 property evaluations
+harness ran in 9s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/tray/tray.go

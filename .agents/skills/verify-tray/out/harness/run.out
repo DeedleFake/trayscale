@@ -1,0 +1,7 @@
+=== RUN   TestFVTray
+explored 148 distinct states to depth 4
+PASS  OneItemWhileOn IconMatchesStatus ItemsMatchStatus AccountMenuMatchesProfiles AccountMenuPlaced AccountMenuDisabledWhileHeld CurrentProfileChecked
+checked 19720 property evaluations
+--- PASS: TestFVTray (257.33s)
+PASS
+ok  	deedles.dev/trayscale/internal/tray	257.349s

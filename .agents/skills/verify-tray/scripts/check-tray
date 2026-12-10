@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of the calls App makes on the tray up to
+# MAX_DEPTH against the real Tray and deedles.dev/tray on a private
+# D-Bus session bus, reading the icon and menu as a tray host does.
+# usage: check-tray [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_MAX_DEPTH=${MAX_DEPTH:-4} exec "$ROOT/.agents/fv/fv-harness" verify-tray internal/tray TestFVTray "$@"

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of signal connections, emissions,
+# finalization, IdleAdd calls, and sorters up to MAX_DEPTH against the
+# real registries in internal/gutil.
+# usage: check-gutil-registries [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-8} exec "$ROOT/.agents/fv/fv-harness" verify-gutil-registries internal/gutil TestFVRegistries "$@"

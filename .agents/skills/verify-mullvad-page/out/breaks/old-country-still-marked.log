@@ -1,8 +1,0 @@
-FAIL  GroupedByCountry
-    grouped list shows [DE|🇩🇪 Germany| US|🇺🇸 USA|Current exit node location], want [DE|🇩🇪 Germany| US|🇺🇸 USA|]
-    the exit node becomes n1
-    n1 leaves the tailnet or comes back
-checked 646 property evaluations
-harness ran in 20s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/ui/mullvadpage.go

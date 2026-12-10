@@ -1,8 +1,0 @@
-FAIL  ItemsMatchStatus
-    menu items [{Show true} {--- true} {Connect true} {Enable exit node false} {This machine: Not connected false} {--- true} {Quit true}], want [{Show true} {--- true} {Connect false} {Enable exit node false} {This machine: Not connected false} {--- true} {Quit true}]
-    tailscaled reports Stopped
-    a profile switch hold starts
-checked 502 property evaluations
-harness ran in 18s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/tray/tray.go

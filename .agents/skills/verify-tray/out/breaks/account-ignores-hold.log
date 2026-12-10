@@ -1,9 +1,0 @@
-FAIL  AccountMenuDisabledWhileHeld
-    Switch account enabled = true with hold = true
-    tailscaled reports Stopped
-    profiles A and B, A current
-    a profile switch hold starts
-checked 3149 property evaluations
-harness ran in 55s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/tray/tray.go

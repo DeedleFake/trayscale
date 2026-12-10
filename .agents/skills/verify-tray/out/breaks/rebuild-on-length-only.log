@@ -1,8 +1,0 @@
-FAIL  AccountMenuMatchesProfiles
-    Switch account lists [alice bob], want [bob alice]
-    profiles A and B, A current
-    profiles B and A, A current
-checked 1183 property evaluations
-harness ran in 30s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/tray/tray.go

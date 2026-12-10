@@ -1,7 +1,0 @@
-FAIL  StackPageFollowsExitNode
-    sidebar shows "Mullvad Exit Nodes", attention true, want "🇺🇸 New York, NY, USA", true
-    the exit node becomes n1
-checked 29 property evaluations
-harness ran in 15s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/ui/mullvadpage.go

@@ -1,7 +1,0 @@
-FAIL  IconMatchesStatus
-    tray icon is not the one for the latest status
-    tailscaled reports Running with an exit node
-checked 35 property evaluations
-harness ran in 9s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/tray/tray.go

@@ -1,8 +1,0 @@
-FAIL  PeerPageMatchesFresh
-    peer page: widget 77 shows
-      GtkLabel visible=true sensitive=true label=""
-    but a fresh page shows
-      GtkLabel visible=true sensitive=true label="Jan  2 00:00:00.000" (send file enabled false, fresh false)
-    the peer goes offline or online
-checked 3 property evaluations
-harness ran in 18s

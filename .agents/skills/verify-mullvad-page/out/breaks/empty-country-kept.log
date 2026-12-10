@@ -1,7 +1,0 @@
-FAIL  GroupedByCountry
-    grouped list shows [DE|🇩🇪 Germany| US|🇺🇸 USA|], want [US|🇺🇸 USA|]
-    n3 leaves the tailnet or comes back
-checked 12 property evaluations
-harness ran in 14s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/ui/mullvadpage.go

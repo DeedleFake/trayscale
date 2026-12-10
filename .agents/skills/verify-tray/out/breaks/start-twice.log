@@ -1,7 +1,0 @@
-FAIL  OneItemWhileOn
-    2 tray items on the bus with the setting on: [org.freedesktop.StatusNotifierItem-657679-1 org.freedesktop.StatusNotifierItem-657679-2]
-    the tray-icon setting turns on
-checked 5 property evaluations
-harness ran in 8s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/tray/tray.go

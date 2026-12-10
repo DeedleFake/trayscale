@@ -1,7 +1,0 @@
-FAIL  NoDialogBeforeOnline
-    a send dialog is open, but the wait for online hasn't returned a status
-    the user opens one file with Trayscale
-checked 1 property evaluations
-harness ran in 5s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/ui/app.go

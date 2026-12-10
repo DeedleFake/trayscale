@@ -1,8 +1,0 @@
-FAIL  RevealShowsNode
-    after Reveal(n2): search "usa", expanded true, focus on "n2"
-    the user searches for usa
-    the app reveals n2
-checked 1084 property evaluations
-harness ran in 25s
-covered code changed since sync commit 7e09b54, so recheck the harness against it:
-  internal/ui/mullvadpage.go

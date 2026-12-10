@@ -1,5 +1,0 @@
-FAIL  PeerPageMatchesFresh
-    peer page:  (send file enabled false, fresh true)
-    the peer starts or stops taking files
-checked 15 property evaluations
-harness ran in 18s

@@ -1,0 +1,10 @@
+FAIL  SelfPageMatchesFresh
+    self page: widget 133 shows
+      AdwActionRow visible=true sensitive=true title="No advertised routes." subtitle="" activatable=false
+    but a fresh page shows
+      AdwActionRow visible=true sensitive=true title="10.0.0.0/24" subtitle="" activatable=false
+    this machine starts or stops advertising a subnet
+checked 53 property evaluations
+harness ran in 18s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/selfpage.go

@@ -1,0 +1,10 @@
+FAIL  PeerPageMatchesFresh
+    peer page: widget 68 shows
+      GtkImage visible=true sensitive=true icon="" gicon=". GThemedIcon object-select-symbolic object-symbolic object-select object"
+    but a fresh page shows
+      GtkImage visible=true sensitive=true icon="" gicon=". GThemedIcon window-close-symbolic window-symbolic window-close window" (send file enabled false, fresh false)
+    the peer goes offline or online
+checked 3 property evaluations
+harness ran in 5s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/peerpage.go

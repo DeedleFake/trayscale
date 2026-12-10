@@ -1,0 +1,10 @@
+FAIL  SelfPageMatchesFresh
+    self page: widget 48 shows
+      AdwActionRow visible=true sensitive=true title="Exit node" subtitle="None" activatable=true
+    but a fresh page shows
+      AdwActionRow visible=true sensitive=true title="Exit node" subtitle="bravo" activatable=true
+    the exit node becomes the peer
+checked 57 property evaluations
+harness ran in 18s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/selfpage.go

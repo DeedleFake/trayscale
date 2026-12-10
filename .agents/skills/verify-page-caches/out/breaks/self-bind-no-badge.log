@@ -1,0 +1,8 @@
+FAIL  SelfStackPageMatchesFresh
+    self sidebar entry title="alpha" icon="computer-symbolic" attention=false badge=0, fresh title="alpha" icon="computer-symbolic" attention=false badge=1
+    a file arrives
+    the window restacks the pages
+checked 3570 property evaluations
+harness ran in 45s
+covered code changed since sync commit 7e09b54, so recheck the harness against it:
+  internal/ui/selfpage.go

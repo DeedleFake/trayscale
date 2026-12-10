@@ -1,0 +1,5 @@
+FAIL  PeerStackPageMatchesFresh
+    peer sidebar entry title="bravo" icon="" attention=false badge=0, fresh title="bravo" icon="network-transmit-receive-symbolic" attention=false badge=0
+    the window restacks the pages
+checked 92 property evaluations
+harness ran in 18s

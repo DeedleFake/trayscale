@@ -1,0 +1,6 @@
+FAIL  PeerStackPageMatchesFresh
+    peer sidebar entry title="bravo" icon="security-high-symbolic" attention=false badge=0, fresh title="bravo" icon="security-high-symbolic" attention=true badge=0
+    the exit node becomes the peer
+    the window restacks the pages
+checked 2632 property evaluations
+harness ran in 37s

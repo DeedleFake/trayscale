@@ -1,0 +1,10 @@
+=== RUN   TestFVPageCaches
+Fontconfig error: Cannot load config file "/run/host/font-dirs.xml": File not found: /run/host/font-dirs.xml
+
+(process:685199): Gtk-WARNING **: 01:30:29.751: Unable to acquire the address of the accessibility bus: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. If you are attempting to run GTK without a11y support, GTK_A11Y should be set to 'none'.
+explored 896 distinct states to depth 3
+PASS  SelfPageMatchesFresh SelfStackPageMatchesFresh PeerPageMatchesFresh PeerStackPageMatchesFresh
+checked 45108 property evaluations
+--- PASS: TestFVPageCaches (339.68s)
+PASS
+ok  	deedles.dev/trayscale/internal/ui	339.777s

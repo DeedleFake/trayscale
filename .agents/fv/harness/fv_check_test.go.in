@@ -27,6 +27,7 @@ type fvProps struct {
 
 func fvNewProps(t *testing.T, names []string, known ...string) *fvProps {
 	p := &fvProps{t: t, names: names, known: make(map[string]bool), failed: make(map[string]string), only: os.Getenv("FV_ONLY")}
+	fvCurrent = p
 	for _, k := range known {
 		if !slices.Contains(names, k) {
 			t.Fatalf("known finding %v is not a property", k)
@@ -38,6 +39,10 @@ func fvNewProps(t *testing.T, names []string, known ...string) *fvProps {
 	}
 	return p
 }
+
+// fvCurrent is the harness's properties, so that fvExplore can stop
+// once the one property a run checks has failed.
+var fvCurrent *fvProps
 
 // wants reports whether name is checked in this run.
 func (p *fvProps) wants(name string) bool {
@@ -56,6 +61,13 @@ func (p *fvProps) check(name string, ok bool, format string, args ...any) {
 	}
 	if _, seen := p.failed[name]; !seen {
 		p.failed[name] = fmt.Sprintf(format, args...)
+	}
+	if p.only != "" {
+		// A run of one property is over at its first failure. Stop
+		// before the broken code can go on to crash the process, as a
+		// GObject freed one reference early does.
+		p.report()
+		os.Exit(1)
 	}
 }
 
@@ -118,6 +130,12 @@ func fvExplore[W any](t *testing.T, depth int, ops []string, newWorld func() W, 
 				fp := fingerprint(w)
 				if done != nil {
 					done(w)
+				}
+				if p := fvCurrent; p != nil && p.only != "" && len(p.failed) > 0 {
+					// The run checks one property and it has failed, so
+					// the rest of the walk can't change the result.
+					fmt.Printf("explored %d distinct states to depth %d, stopping at the first failure of %v\n", states, d+1, p.only)
+					return
 				}
 				if seen[fp] {
 					continue

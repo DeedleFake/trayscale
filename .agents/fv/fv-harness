@@ -67,7 +67,7 @@ set +e
 code=$?
 set -e
 # The harness prints its own PASS, FAIL, and KNOWN FINDING lines.
-grep -E '^(PASS|FAIL|KNOWN FINDING|FIXED\?|explored|checked|note:)' "$OUT/harness/run.out" || true
+grep -E '^(PASS |FAIL  |    |KNOWN FINDING|FIXED\?|explored|checked|note:)' "$OUT/harness/run.out" || true
 if grep -q -- '--- SKIP' "$OUT/harness/run.out"; then
   echo "TOOL ERROR: the harness skipped, so GTK or a fixture did not start; see $OUT/harness/run.out"
   exit 2
@@ -76,11 +76,15 @@ if grep -qE '\[build failed\]|\[setup failed\]|^# deedles.dev/trayscale' "$OUT/h
   echo "TOOL ERROR: the harness did not build; see $OUT/harness/run.out"
   exit 2
 fi
+if crash=$(grep -m1 -E '^(SIGSEGV|SIGABRT|fatal error:|unexpected fault address|panic: runtime error)' "$OUT/harness/run.out"); then
+  echo "FAIL  crash: $crash, as when a GObject is freed while still in use; see $OUT/harness/run.out"
+  exit 1
+fi
 if grep -q '^panic: test timed out' "$OUT/harness/run.out"; then
   echo "FAIL  a call did not return within ${FV_TIMEOUT:-10m}; see $OUT/harness/run.out for the stuck goroutine"
   exit 1
 fi
-if (( code != 0 )) && ! grep -qE '^(FAIL|KNOWN FINDING|FIXED\?)' "$OUT/harness/run.out"; then
+if (( code != 0 )) && ! grep -qE '^(FAIL  |KNOWN FINDING|FIXED\?)' "$OUT/harness/run.out"; then
   echo "FAIL  the harness failed without naming a property (a panic?); see $OUT/harness/run.out"
   exit 1
 fi

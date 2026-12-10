@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explores every sequence of context cancellation, reads, and closes up
+# to MAX_DEPTH against the real giofs Cancellable, StreamReader, Reader,
+# and gioFS files, counting each GObject's references.
+# usage: check-giofs [--only PROPERTY]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+FV_MAX_DEPTH=${MAX_DEPTH:-6} exec "$ROOT/.agents/fv/fv-harness" verify-giofs internal/giofs TestFVGiofs "$@"

@@ -69,7 +69,7 @@ None. Every property holds up to the bound.
 
 ## Keep it in step
 
-Sync commit: `7e09b54`
+Sync commit: `9519976`
 
 Move the sync commit only after you confirm, at the new commit, that the harness still describes the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

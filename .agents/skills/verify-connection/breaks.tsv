@@ -1,6 +1,7 @@
 # NAME	FILE	PERL	PROPERTY	CHECK ARGS
 double-spin	internal/ui/app.go	s/a\.spinnum\+\+/a.spinnum += 2/	SpinCountsWork	--only SpinCountsWork
 stop-spin-shows	internal/ui/app.go	s/(a\.spinnum--\n\t\tif a\.win != nil \{\n\t\t\ta\.win\.WorkSpinner\.)SetVisible\(a\.spinnum > 0\)/${1}SetVisible(true)/	SpinnerShowsWork	--only SpinnerShowsWork
+spinner-hidden-on-open	internal/ui/app.go	s/(\ta\.win = NewMainWindow\(a\)\n)\ta\.win\.WorkSpinner\.SetVisible\(a\.spinnum > 0\)\n/$1/	SpinnerShownOnOpen	--only SpinnerShownOnOpen
 no-operator-latch	internal/ui/app.go	s/(if online && !a\.operatorCheck \{\n)\t\ta\.operatorCheck = true\n/$1/	OperatorCheckedOnce	--only OperatorCheckedOnce
 online-stale	internal/ui/app.go	s/(if a\.online != online \{\n)\t\ta\.online = online\n/$1/	OnlineMatchesStatus	--only OnlineMatchesStatus
 offline-keeps-engine	internal/ui/app.go	s/(\t\ta\.waiting = nil\n)\t\ta\.engine = nil\n/$1/	OfflineClearsEngine	--only OfflineClearsEngine

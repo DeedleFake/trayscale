@@ -40,7 +40,7 @@ From the harness:
 | `OperatorCheckedOnce` | The operator check runs on the first online status and never again. | The operator dialog never shows, or shows on every reconnect. |
 | `SpinCountsWork` | `spinnum` equals the saves and sends in flight. | The spinner spins forever or stops while work runs. |
 | `SpinnerShowsWork` | While the window is open, the work spinner is visible exactly when work is in flight. | The window hides a save in progress, or shows one that finished. |
-| `SpinnerShownOnOpen` | A window opened while work is in flight shows the spinner before the next `spin` or `stopSpin`. | See Findings. |
+| `SpinnerShownOnOpen` | A window opened while work is in flight shows the spinner before the next `spin` or `stopSpin`. | A save or send started with the window closed runs with no spinner once it opens. |
 | `WindowFollowsStatus` | An open window shows the last status tailscaled reported. | The window shows a stale connection state. |
 
 ## Read the result
@@ -70,6 +70,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 |---|---|---|
 | `double-spin` | `spin` adds 2 | `SpinCountsWork` |
 | `stop-spin-shows` | `stopSpin` always shows the spinner | `SpinnerShowsWork` |
+| `spinner-hidden-on-open` | `onAppActivate` doesn't set the new window's spinner from `spinnum` | `SpinnerShownOnOpen` |
 | `no-operator-latch` | `showIPN` never sets `operatorCheck` | `OperatorCheckedOnce` |
 | `online-stale` | `showIPN` never updates `a.online` | `OnlineMatchesStatus` |
 | `offline-keeps-engine` | `showIPN` keeps `a.engine` when offline | `OfflineClearsEngine` |
@@ -81,11 +82,9 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 **A files list pushed just after going offline stays shown** (`OfflineClearsWaiting` in the harness, `OfflineIdleAndCleared` in the model). `showIPN` clears `a.waiting` when a status goes offline, but the `FileStatus` case of `App.update` has no online check. `Files.run` reads `Bus.latest` before its check, then `drain` and `push` run without a lock against `Bus.Run`. If the bus fires `changeState` and publishes `Stopped` after `drain` returns and before `push` calls `New`, the main loop gets the offline status first and the files list second. `Files` then resets without pushing an empty list, so `a.waiting` and the self page keep that list while offline, and `maybeAutoSaveFiles` can try to save from it. The harness found it as tailscaled reporting `Stopped` and then a list arriving. The model finds it as `FilesDrains`, an offline `BusPublishes`, then `FileArrives`, and its control, `MaxFiles = 0`, checks the rest of `OfflineIdleAndCleared` without lists. Reading `Bus.Run` (signals fire before `publish`), `filesRun.run`, `drain`, and `push` confirms the window; it is narrow and has not been seen on a desktop.
 
-**A window opened during a save or send hides the work spinner** (`SpinnerShownOnOpen`). Start an auto-save or a send with the window closed, then open the window: `spin` ran before the window existed, `NewMainWindow` builds the spinner hidden from `mainwindow.ui`, and nothing sets it from `a.spinnum` until the next `spin` or `stopSpin`. The shortest path is a save starting and then the window opening. The harness found it, and reading `spin`, `stopSpin`, `onAppActivate`, and `mainwindow.ui` confirms that only `spin` and `stopSpin` set the spinner's visibility.
-
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `5a3bc14`
 
 Move the sync commit only after you confirm, at the new commit, that the model's App actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

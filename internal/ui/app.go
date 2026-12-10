@@ -171,6 +171,11 @@ func (a *App) update(status tsutil.Status) {
 				}
 			}
 		}
+		// A list pushed just before Tailscale went offline can reach
+		// the main thread after the offline status cleared a.waiting.
+		if !a.online {
+			return
+		}
 		a.waiting = status
 		a.retryPendingDeletes(status)
 		a.maybeAutoSaveFiles()

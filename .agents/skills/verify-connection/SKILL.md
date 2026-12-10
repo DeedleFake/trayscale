@@ -36,7 +36,7 @@ From the harness:
 |---|---|---|
 | `OnlineMatchesStatus` | `a.online` is true exactly when the last status is `Running`. | Actions, pages, and notifications follow a state tailscaled left. |
 | `OfflineClearsEngine` | While offline, there is no engine status. | The window shows peers' traffic from before the disconnect. |
-| `OfflineClearsWaiting` | While offline, there is no waiting-files list. | See Findings. |
+| `OfflineClearsWaiting` | While offline, there is no waiting-files list. | The self page keeps a waiting-file list while Tailscale is offline, and auto-save can try to save from it. |
 | `OperatorCheckedOnce` | The operator check runs on the first online status and never again. | The operator dialog never shows, or shows on every reconnect. |
 | `SpinCountsWork` | `spinnum` equals the saves and sends in flight. | The spinner spins forever or stops while work runs. |
 | `SpinnerShowsWork` | While the window is open, the work spinner is visible exactly when work is in flight. | The window hides a save in progress, or shows one that finished. |
@@ -77,14 +77,16 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `window-misses-status` | `showIPN` doesn't update the open window | `WindowFollowsStatus` |
 | `model-offline-keeps-engine` | as `offline-keeps-engine`, in the model | `OfflineIdleAndCleared` |
 | `model-no-auth-prompt` | `setRunning` never offers a login for `NeedsLogin` | `NeedsAuthPromptsLogin` |
+| `offline-keeps-waiting` | the `FileStatus` case of `App.update` keeps a list while `!a.online` | `OfflineClearsWaiting` |
+| `model-offline-keeps-waiting` | as `offline-keeps-waiting`, in the model | `OfflineIdleAndCleared` |
 
 ## Findings
 
-**A files list pushed just after going offline stays shown** (`OfflineClearsWaiting` in the harness, `OfflineIdleAndCleared` in the model). `showIPN` clears `a.waiting` when a status goes offline, but the `FileStatus` case of `App.update` has no online check. `Files.run` reads `Bus.latest` before its check, then `drain` and `push` run without a lock against `Bus.Run`. If the bus fires `changeState` and publishes `Stopped` after `drain` returns and before `push` calls `New`, the main loop gets the offline status first and the files list second. `Files` then resets without pushing an empty list, so `a.waiting` and the self page keep that list while offline, and `maybeAutoSaveFiles` can try to save from it. The harness found it as tailscaled reporting `Stopped` and then a list arriving. The model finds it as `FilesDrains`, an offline `BusPublishes`, then `FileArrives`, and its control, `MaxFiles = 0`, checks the rest of `OfflineIdleAndCleared` without lists. Reading `Bus.Run` (signals fire before `publish`), `filesRun.run`, `drain`, and `push` confirms the window; it is narrow and has not been seen on a desktop.
+None.
 
 ## Keep it in step
 
-Sync commit: `def02eb`
+Sync commit: `458b970`
 
 Move the sync commit only after you confirm, at the new commit, that the model's App actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

@@ -200,4 +200,4 @@ func TestFVAppLifecycle(t *testing.T) {
 }
 
 // fvLifeKnown are the findings in SKILL.md.
-var fvLifeKnown = []string{"OfflineClearsWaiting"}
+var fvLifeKnown []string

@@ -9,7 +9,7 @@ Two skills check this model, each owning the properties of one state machine:
 | `/verify-connection` | the App's connection, login, and offline state | `OfflineIdleAndCleared`, `NeedsAuthPromptsLogin`, `LoginSeesBrowseURL` |
 | `/verify-bus` | the IPN bus: watch, SetRunning hold, and publish | `SetRunningHoldReleases`, `DaemonReconnectResyncs`, `NoDeadlock` |
 
-Each skill's script runs `check.sh` with `SKILL` set to its name, which checks only that skill's properties. It needs Java 11 or newer, `perl`, and `curl`. Without a system Java, `mise exec java@temurin-21 -- <command>` works. The first run downloads `tla2tools.jar` 1.7.4, the latest stable release, to `~/.cache/trayscale/` and checks its sha256. Set `TLA2TOOLS_JAR` to use another copy. A run takes about 20 seconds on 8 cores. `TLC_WORKERS=2` limits the cores it uses. `--only PROPERTY` checks one property alone, ignoring the known findings list. Output and counterexamples go to the skill's `out/model/`.
+Each skill's script runs `check.sh` with `SKILL` set to its name, which checks only that skill's properties. It needs Java 11 or newer, `perl`, and `curl`. Without a system Java, `mise exec java@temurin-21 -- <command>` works. The first run downloads `tla2tools.jar` 1.7.4, the latest stable release, to `~/.cache/trayscale/` and checks its sha256. Set `TLA2TOOLS_JAR` to use another copy. A run takes about 20 seconds on 8 cores. `TLC_WORKERS=2` limits the cores it uses. `--only PROPERTY` checks one property alone. For a known finding it uses that finding's control overrides, so a break test can still fail it. Output and counterexamples go to the skill's `out/model/`.
 
 Read every TLC result with the pstack `/statechart` skill. It shows each invariant violation as its shortest path in plain words, and when the check passes it draws how the system moves between states.
 
@@ -30,7 +30,7 @@ Each property is an invariant. `OfflineIdleAndCleared` is checked whenever the m
 
 - `PASS` lists every property that held in every reachable state.
 - `FAIL <property>` means a new break. Open the `.out` file it names. Its `State N:` lines are the steps, and the variables under each step show what changed.
-- `KNOWN FINDING still present` is expected for the finding below. The check exits 0 when only that fails.
+- `KNOWN FINDING still present` is expected for the finding below. The check exits 0 when only that fails. Each known finding also has a control run, `PASS <property> with <overrides>`: the property must hold once the overrides take its cause away, so the model can still fail it for another reason.
 - `FIXED? <property> now passes` means the model no longer finds that break. Confirm the fix in the code with a test, since a code fact can flip without the bug being gone. Then remove the entry from `KNOWN_FINDINGS` in the script and from Findings below. The check exits 1 until you do. A broken guard can also remove the finding's path, so a `FIXED?` next to a `FAIL` means the `FAIL` comes first.
 - `TOOL ERROR` means TLC did not finish. Read the `.out` file. It is usually a model syntax or type error.
 
@@ -47,7 +47,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `SetRunningHolds` | `SetRunning` sends `holds <- 1` before `run` and `holds <- -1` after, and `Run` publishes only while `holds == 0` | none in these bounds: publishing the steps on the way still settles on the same state |
 | `SetRunningResendsOnFail` | `SetRunning` queues `resend` when `run` returns an error | `SetRunningHoldReleases`: the switch stays flipped after a failed start that published nothing |
 | `WatchSendsNoState` | `watch` sends a synthetic `NoState` when the bus connection drops | `DaemonReconnectResyncs` |
-| `FilesGatedOnline` | `Files` only pushes a list when `Bus.latest` is online | `OfflineIdleAndCleared` |
+| `FilesGatedOnline` | `filesRun.run` checks that `Bus.latest` is online at the top of its loop and resets instead of checking when it isn't | none on its own: the only lists that reach the main thread while offline are the finding's, and its control takes lists away |
 
 A regex checks the shape of one guard. It does not see a new code path that changes what the guard means. Model such a path as a new action before trusting a pass.
 
@@ -80,6 +80,11 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | `DaemonDrops`, `WatchReportsDown` | `watchOnce` failing, then `watch` sending a synthetic `NoState` with empty prefs, so a profile `switchHold` does not hold it. |
 | `DaemonReturns`, `WatchReconnects` | tailscaled is reachable again, `watchOnce` remakes the connection, and the initial state notify is published. |
 | `EngineArrives` | `NewEngine` → `IdleAdd`, not held. |
-| `FileArrives` | `Files.push`, only while `Bus.latest` is online. |
+| `FilesDrains` | `filesRun.run` checking for waiting files and then `drain` finding no reset, which needs `Bus.latest` online when the check started and unchanged since. |
+| `FileArrives` | `Files.push` → `New` → `IdleAdd`. It is a step of its own after `FilesDrains`, because `drain` and `push` take no lock against `Bus.Run`: the bus can publish an offline status between them, and the list is queued behind it. |
 
-The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning`. A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
+The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1` (lists `Files` drains and pushes), and `MaxRemovals = 1`, and at most one failed `SetRunning`. A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
+
+## Findings
+
+**A files list pushed just after going offline stays shown** (`OfflineIdleAndCleared`, control `MaxFiles = 0`). `Files.run` calls `drain` and then `push` with no lock against `Bus.Run`. When the bus publishes `Stopped` between them, the main thread applies `showIPN`, which clears `a.waiting`, and then the list, which the `FileStatus` case of `App.update` keeps while offline. TLC finds it as `FilesDrains`, `BusPublishes` of an offline status, `FileArrives`, then both `AppUpdates`. The verify-connection harness finds the same thing as `OfflineClearsWaiting`.

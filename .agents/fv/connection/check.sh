@@ -17,10 +17,14 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 # The tailscale.com version whose daemon behavior the model describes.
 MODELED_TAILSCALE=v1.106.0
 
-# Properties the current code is known to break, as PROPERTY:CONSTANT.
-# The property must hold with the CONSTANT FALSE and is expected to fail
-# with it TRUE. Remove an entry once the code is fixed and the check passes it.
-KNOWN_FINDINGS=()
+# Properties the current code is known to break, as PROPERTY:OVERRIDES.
+# The property must hold with the comma-separated CONSTANT=VALUE overrides
+# (the control) and is expected to fail without them. --only PROPERTY on a
+# known finding checks it with its overrides. Remove an entry once the
+# code is fixed and the check passes it.
+KNOWN_FINDINGS=(
+  OfflineIdleAndCleared:MaxFiles=0
+)
 
 # The properties each skill owns: verify-connection the App's connection
 # and login lifecycle, verify-bus the Bus's hold and reconnect.
@@ -121,6 +125,12 @@ done
 rm -rf "$OUT" && mkdir -p "$OUT"
 cp "$ROOT/.agents/fv/connection/Connection.tla" "$OUT/"
 
+# The bounds, which OVERRIDES can change too.
+declare -A BOUNDS=(
+  [MaxToggles]=2 [MaxLogins]=2 [MaxDrops]=1 [MaxEngine]=1 [MaxFiles]=1
+  [MaxRemovals]=1 [AtomicUI]=FALSE
+)
+
 # write_cfg NAME OVERRIDES INVARIANTS...
 # OVERRIDES is a comma-separated list of CONSTANT=VALUE, or empty.
 write_cfg() {
@@ -128,13 +138,6 @@ write_cfg() {
   {
     echo "SPECIFICATION Spec"
     echo "CONSTANTS"
-    echo "  MaxToggles = 2"
-    echo "  MaxLogins = 2"
-    echo "  MaxDrops = 1"
-    echo "  MaxEngine = 1"
-    echo "  MaxFiles = 1"
-    echo "  MaxRemovals = 1"
-    echo "  AtomicUI = FALSE"
     declare -A ov=()
     if [[ -n $overrides ]]; then
       local pair
@@ -144,6 +147,9 @@ write_cfg() {
       done
     fi
     local k v
+    for k in "${!BOUNDS[@]}"; do
+      echo "  $k = ${ov[$k]:-${BOUNDS[$k]}}"
+    done
     for k in "${FLAG_NAMES[@]}"; do
       v="FLAG_$k"
       echo "  $k = ${ov[$k]:-${!v}}"
@@ -169,16 +175,21 @@ run() {
   fi
 }
 
-if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); fi
 is_known() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }
+overrides_of() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && echo "${x#*:}"; done; }
 
 expected=()
 for p in "${PROPERTIES[@]}"; do is_known "$p" || expected+=("$p"); done
-[[ -n $ONLY ]] && expected=("$ONLY")
+main_overrides=
+if [[ -n $ONLY ]]; then
+  expected=("$ONLY")
+  main_overrides=$(overrides_of "$ONLY")
+  KNOWN_FINDINGS=()
+fi
 
 status=0
 start=$SECONDS
-result=$(run main "" "${expected[@]}")
+result=$(run main "$main_overrides" "${expected[@]}")
 case $result in
   none) echo "PASS  ${expected[*]}" ;;
   tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
@@ -186,17 +197,18 @@ case $result in
 esac
 
 for entry in "${KNOWN_FINDINGS[@]}"; do
-  f=${entry%%:*} bound=${entry#*:}
-  r=$(run "$f-without-$bound" "$bound=FALSE" "$f")
+  f=${entry%%:*} overrides=${entry#*:}
+  [[ " ${PROPERTIES[*]} " == *" $f "* ]] || continue
+  r=$(run "$f-control" "$overrides" "$f")
   case $r in
-    none) echo "PASS  $f with $bound FALSE" ;;
-    tool-error) echo "TOOL ERROR, see $OUT/$f-without-$bound.out"; status=2 ;;
-    *) echo "FAIL  $r with $bound FALSE (counterexample: $OUT/$f-without-$bound.out)"; [[ $status == 0 ]] && status=1 ;;
+    none) echo "PASS  $f with $overrides" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/$f-control.out"; status=2 ;;
+    *) echo "FAIL  $r with $overrides (counterexample: $OUT/$f-control.out)"; [[ $status == 0 ]] && status=1 ;;
   esac
-  r=$(run "$f" "$bound=TRUE" "$f")
+  r=$(run "$f" "" "$f")
   case $r in
-    "$f") echo "KNOWN FINDING still present: $f with $bound TRUE (counterexample: $OUT/$f.out)" ;;
-    none) echo "FIXED? $f now passes with $bound TRUE. Confirm the fix with a test, then remove it from KNOWN_FINDINGS and the findings in MODEL.md and SKILL.md."; status=1 ;;
+    "$f") echo "KNOWN FINDING still present: $f (counterexample: $OUT/$f.out)" ;;
+    none) echo "FIXED? $f now passes. Confirm the fix with a test, then remove it from KNOWN_FINDINGS and the findings in MODEL.md and SKILL.md."; status=1 ;;
     tool-error) echo "TOOL ERROR, see $OUT/$f.out"; status=2 ;;
     *) echo "FAIL  $r while checking $f (counterexample: $OUT/$f.out)"; [[ $status == 0 ]] && status=1 ;;
   esac

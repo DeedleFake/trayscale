@@ -79,7 +79,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 ## Findings
 
-**A files list pushed just after going offline stays shown** (`OfflineClearsWaiting`). `showIPN` clears `a.waiting` when a status goes offline, but the `FileStatus` case of `App.update` has no online check. `Files.run` reads `Bus.latest` before its check, then `drain` and `push` run without a lock against `Bus.Run`. If the bus fires `changeState` and publishes `Stopped` after `drain` returns and before `push` calls `New`, the main loop gets the offline status first and the files list second. `Files` then resets without pushing an empty list, so `a.waiting` and the self page keep that list while offline, and `maybeAutoSaveFiles` can try to save from it. The harness found it as tailscaled reporting `Stopped` and then a list arriving. Reading `Bus.Run` (signals fire before `publish`), `filesRun.run`, `drain`, and `push` confirms the window; it is narrow and has not been seen on a desktop.
+**A files list pushed just after going offline stays shown** (`OfflineClearsWaiting` in the harness, `OfflineIdleAndCleared` in the model). `showIPN` clears `a.waiting` when a status goes offline, but the `FileStatus` case of `App.update` has no online check. `Files.run` reads `Bus.latest` before its check, then `drain` and `push` run without a lock against `Bus.Run`. If the bus fires `changeState` and publishes `Stopped` after `drain` returns and before `push` calls `New`, the main loop gets the offline status first and the files list second. `Files` then resets without pushing an empty list, so `a.waiting` and the self page keep that list while offline, and `maybeAutoSaveFiles` can try to save from it. The harness found it as tailscaled reporting `Stopped` and then a list arriving. The model finds it as `FilesDrains`, an offline `BusPublishes`, then `FileArrives`, and its control, `MaxFiles = 0`, checks the rest of `OfflineIdleAndCleared` without lists. Reading `Bus.Run` (signals fire before `publish`), `filesRun.run`, `drain`, and `push` confirms the window; it is narrow and has not been seen on a desktop.
 
 **A window opened during a save or send hides the work spinner** (`SpinnerShownOnOpen`). Start an auto-save or a send with the window closed, then open the window: `spin` ran before the window existed, `NewMainWindow` builds the spinner hidden from `mainwindow.ui`, and nothing sets it from `a.spinnum` until the next `spin` or `stopSpin`. The shortest path is a save starting and then the window opening. The harness found it, and reading `spin`, `stopSpin`, `onAppActivate`, and `mainwindow.ui` confirms that only `spin` and `stopSpin` set the spinner's visibility.
 
@@ -96,5 +96,6 @@ Move the sync commit only after you confirm, at the new commit, that the model's
 - `internal/tsutil/poller.go`: `IPNStatus.Online`, `IPNStatus.NeedsAuth`, `IPNStatus.OperatorIsCurrent`
 - `internal/tsutil/client.go`: `StartLogin`
 - `internal/tsutil/bus.go`: `WaitBrowseURL`, `Next`
+- `internal/tsutil/files.go`: `filesRun` (`run`, `drain`, `online`, `push`)
 - `internal/tray/tray.go`: `OnConnToggle`
 - `go.mod`: the `tailscale.com` version

@@ -5,8 +5,8 @@ package ui
 // search button, the search bar closing as Escape closes it, typing in
 // the search entry, the peer search action, ShowPage on a peer the
 // search hides, and the window's close-request handler. After each step
-// the harness runs the main loop until it is idle and the search
-// entry's search-changed delay has passed. Run by
+// the harness runs the main loop until it is idle, waiting for the
+// search entry's delayed search-changed after a text change. Run by
 // .agents/skills/verify-sidebar/scripts/check-sidebar.
 
 import (
@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"codeberg.org/puregotk/puregotk/v4/glib"
+	"codeberg.org/puregotk/puregotk/v4/gtk"
+	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/tailcfg"
 )
@@ -33,6 +35,21 @@ type fvSearchWorld struct {
 	// returned true.
 	shown  string
 	showOK bool
+	// searchChanged counts the search entry's search-changed signals,
+	// counted by a handler that runs after MainWindow's own.
+	searchChanged int
+	hooked        *MainWindow
+}
+
+// hookSearch counts search-changed on win's entry. A new window has a
+// new entry, so it hooks once per window.
+func (w *fvSearchWorld) hookSearch(win *MainWindow) {
+	if w.hooked != win {
+		w.hooked = win
+		gutil.Connect(win.PeerSearchEntry, win.PeerSearchEntry.ConnectSearchChanged, func(gtk.SearchEntry) {
+			w.searchChanged++
+		})
+	}
 }
 
 var fvSearchOps = []string{
@@ -100,7 +117,19 @@ func (w *fvSearchWorld) step(op string, seq []string) {
 			return
 		}
 		text := map[string]string{"the user types alpha": "alpha", "the user types a space": " ", "the user clears the search entry": ""}[op]
+		// Wait for GtkSearchEntry's delayed search-changed itself, not a
+		// fixed time, so a loaded machine can't end the step early. Setting
+		// the same text emits nothing.
+		w.hookSearch(win)
+		changed := win.PeerSearchEntry.GetText() != text
+		before := w.searchChanged
 		win.PeerSearchEntry.SetText(text)
+		ctx := glib.MainContextDefault()
+		for start := time.Now(); changed && w.searchChanged == before && time.Since(start) < 5*time.Second; {
+			if !ctx.Iteration(false) {
+				time.Sleep(time.Millisecond)
+			}
+		}
 		wait = 300 * time.Millisecond
 	case "the peer search action runs":
 		win.OpenPeerSearch()

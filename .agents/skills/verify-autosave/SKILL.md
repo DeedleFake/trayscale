@@ -58,7 +58,7 @@ From the harness:
 
 ## Bounds
 
-The harness explores up to `MAX_DEPTH` steps (default 5) from nine operations, with one file name and two profiles. The fake LocalAPI answers at once, and the harness waits for each save to finish, so it checks the bookkeeping across lists, not races between a save and a switch; the model covers those. A list is pushed only when it changed or a switch reset `Files`, as `push` does. Not covered by either tool: `clearAutoSaveFailures` from a settings change, the preferences dialog rolling `taildrop-auto-save` back when the folder prompt is cancelled, `pendingDeletes.prune` and the state file (`pending_test.go` covers loading and saving), and `autosave.UniquePath`. The model's bounds are in `MODEL.md`.
+The harness explores up to `MAX_DEPTH` steps (default 5) from nine operations, with one file name and two profiles. The harness starts the App with `a.online` true, as Tailscale is running while auto-save has files to save. The fake LocalAPI answers at once, and the harness waits for each save to finish, so it checks the bookkeeping across lists, not races between a save and a switch; the model covers those. A list is pushed only when it changed or a switch reset `Files`, as `push` does. Not covered by either tool: `clearAutoSaveFailures` from a settings change, the preferences dialog rolling `taildrop-auto-save` back when the folder prompt is cancelled, `pendingDeletes.prune` and the state file (`pending_test.go` covers loading and saving), and `autosave.UniquePath`. The model's bounds are in `MODEL.md`.
 
 ## Break tests
 

@@ -22,9 +22,7 @@ MODELED_TAILSCALE=v1.106.0
 # (the control) and is expected to fail without them. --only PROPERTY on a
 # known finding checks it with its overrides. Remove an entry once the
 # code is fixed and the check passes it.
-KNOWN_FINDINGS=(
-  OfflineIdleAndCleared:MaxFiles=0
-)
+KNOWN_FINDINGS=()
 
 # The properties each skill owns: verify-connection the App's connection
 # and login lifecycle, verify-bus the Bus's hold and reconnect.
@@ -116,6 +114,7 @@ flag WatchSendsNoState "$(anchor $BUS 'if connected \|\| !down \{\s*\/\/[^\n]*\n
 flag FilesGatedOnline "$(all \
   "$(anchor $FILES 'func \(r \*filesRun\) online\(\) bool \{\s*latest := r\.f\.Bus\.latest\.Load\(\)\s*return latest != nil && latest\.Online\(\)')" \
   "$(anchor $FILES 'if !r\.online\(\)')")"
+flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?\n\t\tif !a\.online \{\n\t\t\treturn\n\t\t\}\n\t\ta\.waiting = status')"
 
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do

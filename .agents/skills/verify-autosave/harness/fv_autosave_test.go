@@ -169,7 +169,8 @@ func fvNewSaveWorld(t *testing.T, props *fvProps) *fvSaveWorld {
 	}
 	fvSaveSettings.SetString("taildrop-auto-save-dir", w.dir)
 	w.logs.dirBad.Store(0)
-	w.a = &App{settings: fvSaveSettings, files: new(tsutil.Files)}
+	// Tailscale is running: App.update drops a FileStatus while offline.
+	w.a = &App{settings: fvSaveSettings, files: new(tsutil.Files), online: true}
 	return w
 }
 

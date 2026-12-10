@@ -90,7 +90,7 @@ The model's findings on saves and deletes are in `MODEL.md`: a switch between `F
 
 ## Keep it in step
 
-Sync commit: `5a3bc14`
+Sync commit: `def02eb`
 
 Move the sync commit only after you confirm, at the new commit, that the model's save and delete actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

@@ -85,7 +85,7 @@ The harness properties hold.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `def02eb`
 
 Move the sync commit only after you confirm, at the new commit, that the model's hold actions, the code facts, and the harness still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

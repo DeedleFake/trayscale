@@ -176,7 +176,7 @@ run() {
 }
 
 is_known() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }
-overrides_of() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && echo "${x#*:}"; done; }
+overrides_of() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && echo "${x#*:}"; done; return 0; }
 
 expected=()
 for p in "${PROPERTIES[@]}"; do is_known "$p" || expected+=("$p"); done

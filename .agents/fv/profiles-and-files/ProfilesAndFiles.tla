@@ -106,7 +106,7 @@ VARIABLES
   \* Profiles.Run (fetchLoop, src)
   pPhase, pSig, pRef, pRes,
   \* Files.Run (filesRun, files)
-  fPhase,     \* "off": waiting offline; "list"/"after": a check in flight; "got": its list in hand; "wait": waiting to poll
+  fPhase,     \* "off": waiting offline; "list"/"after": a check in flight; "got": its list in hand; "push": drain found no reset; "wait": waiting to poll
   fLong,      \* the check in flight waits for a file to arrive
   fAgain,     \* check's again: a Refresh came during a check that doesn't wait
   fTimer,     \* the Interval timer is armed
@@ -383,7 +383,8 @@ Top(last, base, prof) ==
 
 \* next, or check's own loop, wakes on a signal and drain resets: the
 \* timer and a check in flight are dropped. In "got", run calls drain
-\* right after check returns.
+\* right after check returns. In "push", drain has already returned, so
+\* run pushes whatever the bus does next.
 FilesResets ==
   /\ Part = "files" /\ ResetPending
   /\ fPhase \in {"off", "wait"} \cup InFlight \/ (fPhase = "got" /\ DiscardStaleFetch)
@@ -444,6 +445,17 @@ FilesProfileAfter ==
   /\ UNCHANGED <<daemonVars, busVars, pVars, fTimer, fRef, fSig, fState, fSeen, fSeenP,
                  mainQ, mainWait, ops, uiVars, ghostVars, budget>>
 
+\* drain, right after check returns, finding no reset: no signal in
+\* filesResets fired and the latest published state is r.state. drain
+\* and push take no lock against Bus.Run, which can read a notify and
+\* publish a new state (an offline one, or NoState for a switch) after
+\* drain returns and before push calls New. So the push is its own step.
+FilesDrains ==
+  /\ Part = "files" /\ fPhase = "got" /\ (~ResetPending \/ ~DiscardStaleFetch)
+  /\ fPhase' = "push"
+  /\ UNCHANGED <<daemonVars, busVars, pVars, fLong, fAgain, fTimer, fRef, fSig, fState, fLast, fBase, fProf, fPB,
+                 fSeen, fSeenP, fRes, mainQ, mainWait, ops, uiVars, ghostVars, budget>>
+
 \* push, then the rest of run's loop. A list from another profile than
 \* r.profile resets first. New gets the first list after a reset with
 \* the files that aren't in r.seen for its profile (none if r.seen has
@@ -452,7 +464,7 @@ FilesProfileAfter ==
 \* names). An empty list goes straight to a long poll; a list with files
 \* arms the Interval timer, unless a Refresh came during the check.
 FilesPush ==
-  /\ Part = "files" /\ fPhase = "got" /\ (~ResetPending \/ ~DiscardStaleFetch)
+  /\ Part = "files" /\ fPhase = "push"
   /\ LET fs == fRes.fs
          t == fRes.t
          switched == ResetOnProfile /\ fBase /\ t # fProf
@@ -813,7 +825,7 @@ Next ==
   \/ SetRunningHolds \/ SetRunningCalls \/ SetRunningReleases
   \/ ProfilesFetch \/ ProfilesPublish
   \/ FilesResets \/ FilesRefreshWakes \/ FilesRefreshDuringCheck \/ FilesTimer
-  \/ FilesFetch \/ FilesProfileAfter \/ FilesPush
+  \/ FilesFetch \/ FilesProfileAfter \/ FilesDrains \/ FilesPush
   \/ \E op \in ops : BackgroundFinishes(op) \/ BackgroundFileStep(op)
   \/ MainThreadFinishes
   \/ MainRuns
@@ -830,7 +842,7 @@ TypeOK ==
   /\ dstate \in {"Running", "Stopped", "NoState", "Starting"}
   /\ heldSt \in {"none", "NoState", "Starting"}
   /\ hold \in {0, 1} /\ runPhase \in {"idle", "held", "called"}
-  /\ pPhase \in {"deliver", "idle"} /\ fPhase \in {"off", "got", "wait"} \cup InFlight
+  /\ pPhase \in {"deliver", "idle"} /\ fPhase \in {"off", "got", "push", "wait"} \cup InFlight
   /\ fLast \subseteq Files
 
 \* Files is blocked with nothing to do: offline, waiting to poll, or in a
@@ -942,6 +954,11 @@ NoStaleFilesShown ==
 NoStaleFilesAfterHold ==
   (SwitchSettled /\ winOpen /\ online /\ ~winOff /\ selfPage.ok /\ selfPage.rp # "none") =>
     selfPage.rp = cur
+
+\* While Tailscale is offline, App shows no waiting-files list: showIPN
+\* cleared a.waiting, and no list pushed before the offline status took
+\* its place (verify-files-poller).
+NoFilesWhileOffline == ~online => ~waiting.ok
 
 \* While a switch is held, the window, the tray, and the app actions show
 \* or act on the old profile, so none of them take a click.

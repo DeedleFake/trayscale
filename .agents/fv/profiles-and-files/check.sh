@@ -39,6 +39,7 @@ declare -A OWNER=(
   [NoStrayFileNotice]=verify-files-poller
   [NoDuplicateFileNotice]=verify-files-poller
   [NoMissedFileNotice]=verify-files-poller
+  [NoFilesWhileOffline]=verify-files-poller
   [SwitchStaysConnected]=verify-switch-hold
   [HoldEnds]=verify-switch-hold
   [HeldStateDisabled]=verify-switch-hold
@@ -57,7 +58,7 @@ declare -A OWNER=(
 # they can fail.
 SWITCH_PROPERTIES=(SwitchStaysConnected HoldEnds HeldStateDisabled)
 PROFILE_PROPERTIES=(ProfilesSettle FailedTraySwitchNotifies SwitchOffMainThread "${SWITCH_PROPERTIES[@]}")
-FILE_PROPERTIES=(FilesSettle FilesWatched NoStrayFileNotice NoDuplicateFileNotice NoMissedFileNotice NoWrongDelete NoUncheckedWrongDelete NoWrongSave SavedFilesCleared NoStaleFilesShown NoStaleFilesAfterHold FileOpsOffMainThread "${SWITCH_PROPERTIES[@]}")
+FILE_PROPERTIES=(FilesSettle FilesWatched NoStrayFileNotice NoDuplicateFileNotice NoMissedFileNotice NoFilesWhileOffline NoWrongDelete NoUncheckedWrongDelete NoWrongSave SavedFilesCleared NoStaleFilesShown NoStaleFilesAfterHold FileOpsOffMainThread "${SWITCH_PROPERTIES[@]}")
 
 # Properties the current code is known to break, as PROPERTY@RUN:OVERRIDES.
 # The property must hold in RUN with the comma-separated CONSTANT=VALUE
@@ -77,6 +78,10 @@ KNOWN_FINDINGS=(
   NoStrayFileNotice@returns:MaxSwitches=1
   NoStaleFilesShown@returns:MaxSwitches=0
   SavedFilesCleared@returns:MaxSwitches=1
+  NoFilesWhileOffline@files:MaxToggles=0
+  NoFilesWhileOffline@switches:MaxSwitches=0,MaxToggles=0
+  NoFilesWhileOffline@autosave:MaxSwitches=0
+  NoFilesWhileOffline@returns:MaxSwitches=0
 )
 
 PF_ONLY= PF_RUN=

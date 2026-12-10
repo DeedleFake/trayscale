@@ -31,6 +31,7 @@ From the model:
 | `NoStrayFileNotice` | A `New Incoming File` notification only names a file that arrived in that profile, including the first list after coming back to a profile. | You're told about a file that has been waiting all along, or one from the other account. |
 | `NoDuplicateFileNotice` | No arrival gets a second `New Incoming File` notification. | You're told about the same file twice. |
 | `NoMissedFileNotice` | Once `Files` has read the current list, nothing is in flight, and Tailscale is running, every file still waiting that arrived after `Files` passed its first list for the profile got a `New Incoming File` notification. | A file arrives and you never hear about it. |
+| `NoFilesWhileOffline` | While Tailscale is offline, the App holds no waiting-files list. | See Findings. |
 
 From the harness:
 
@@ -75,6 +76,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `model-reset-renotifies` | as `model-baseline-noisy`, and `reset` also clears `r.seen` | `NoDuplicateFileNotice` |
 | `model-forget-seen` | `reset` clears `r.seen` | `NoMissedFileNotice` |
 | `model-self-page-empty` | `SelfPage.init` doesn't fill the file list from `a.waiting` | `FilesSettle` |
+| `model-files-ungated` | `run` checks for files while offline instead of resetting, so a list can reach the main thread before the first `Running` | `NoFilesWhileOffline`, in its control |
 
 ## Findings
 
@@ -82,6 +84,7 @@ Known findings in the model, described with their paths in `MODEL.md`:
 
 - `NoStrayFileNotice` in `returns`: switching there and back within one check can tag the other profile's list, so a file in it is announced as new.
 - `NoMissedFileNotice` in `files` and `switches`: a file sent again under the same name and size within `Interval` gets no notification, as LocalAPI gives only names and sizes.
+- `NoFilesWhileOffline` in `files`, `switches`, `autosave`, and `returns`: `Bus.Run` can publish an offline status between `drain` and `push`, so the list reaches `App.update` after the status that cleared `a.waiting` and stays while offline. The self page goes with the offline status, but `maybeAutoSaveFiles` can try to save from the list. `/verify-connection` finds the same race.
 
 The harness properties hold.
 

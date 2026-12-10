@@ -584,6 +584,7 @@ func (a *App) onAppActivate(ctx context.Context) {
 	a.addAction(gio.NewSimpleAction("login", nil), func(*glib.Variant) { a.login(ctx) })
 
 	a.win = NewMainWindow(a)
+	a.win.WorkSpinner.SetVisible(a.spinnum > 0)
 	gutil.Connect(a.win.MainWindow, a.win.MainWindow.ConnectCloseRequest, func(gtk.Window) bool {
 		win := a.win
 		a.win = nil

@@ -1,11 +1,11 @@
 ---
 name: verify-mullvad-page
-description: Check the Mullvad exit node page's machine, MullvadPage's grouped and flat search modes, its mark-and-sweep Update of node rows and country expanders, the current exit node's country and sidebar title, and Reveal with its expander delay, with a Go harness that explores every sequence of node changes, exit node changes, searches, and Reveal calls against the real page in a shown window and reads its rows back from GTK. Use when a change touches internal/ui/mullvadpage.go or mullvadpage.ui, setQuery, listRowVisible, compareListRows, Update, applySearch, Reveal, setNodeTitle, setNodeFlat, removeNodeRow, getLocationRow, getExitNodeRow, splitCityState, mullvadSearchFields, internal/peersearch, or setSortFunc and setFilterFunc in widgets.go, or when running /verify-mullvad-page.
+description: Check the Mullvad exit node page's machine, MullvadPage's grouped and flat search modes, its mark-and-sweep Update of node rows and country expanders, the current exit node's country and sidebar title, and Reveal with its expander delay, with a Go harness that explores every sequence of node changes, exit node changes, searches, and Reveal calls against the real page in a shown window and reads its rows back from GTK. Use when a change touches internal/ui/mullvadpage.go or mullvadpage.ui, setQuery, listRowVisible, compareListRows, Update, applySearch, Reveal, searchNode, setNodeTitle, setNodeFlat, removeNodeRow, moveNodeRow, removeEmptyLocation, getLocationRow, getExitNodeRow, splitCityState, mullvadSearchFields, internal/peersearch, or setSortFunc and setFilterFunc in widgets.go, or when running /verify-mullvad-page.
 ---
 
 # Verify the Mullvad page
 
-`MullvadPage` lists Mullvad exit nodes two ways. With no search, each country has an `AdwExpanderRow`, titled by country and sorted by title, holding that country's nodes titled by city and sorted by state, city, and hostname. With a search, `applySearch` scores each node with `peersearch`, moves the matching rows out of their expanders into the top-level list (`setNodeFlat`), retitles them with the long location name, and the list's filter and sort show only matches, best first. With no match, the list hides and the empty label shows. `Update` marks each Mullvad peer with the update's generation, adds rows for new ones, sweeps rows that weren't seen, drops a country's expander with its last node, marks the exit node's country, and sets the sidebar title and attention dot. `Reveal` clears the search, expands the node's country, and focuses the row once the expander's reveal animation has had `expanderRevealDelay`.
+`MullvadPage` lists Mullvad exit nodes two ways. With no search, each country has an `AdwExpanderRow`, titled by country and sorted by title, holding that country's nodes titled by city and sorted by state, city, and hostname. With a search, `applySearch` scores each node with `peersearch`, moves the matching rows out of their expanders into the top-level list (`setNodeFlat`), retitles them with the long location name, and the list's filter and sort show only matches, best first. With no match, the list hides and the empty label shows. `Update` marks each Mullvad peer with the update's generation, adds rows for new ones, moves a row whose node changed country to that country's expander (`moveNodeRow`), searches an edited node again (`searchNode`), sweeps rows that weren't seen, drops a country's expander with its last node, marks the exit node's country, and sets the sidebar title and attention dot. `Reveal` clears the search, expands the node's country, and focuses the row once the expander's reveal animation has had `expanderRevealDelay`.
 
 The harness in `harness/fv_mullvad_test.go` builds the real page with `NewMullvadPage`, binds it to an `AdwViewStack` in a shown `GtkWindow`, and runs every sequence of steps from a tailnet of three nodes in two countries. Node changes go through `Update` with a status like tailscaled's, searches are typed into the page's own `SearchEntry`, and Reveal is called as the window's exit node links call it. After each step it runs the main loop and reads what GTK shows: the top-level rows that pass the filter, in order, each expander's rows, titles and subtitles, the empty label, the stack page's title and attention dot, and the window's focus. `harness/pkg/internal/tsutil/fv_mullvad_self.go` gives the status a self node with the `mullvad` capability, which `tsutil` doesn't export. The harness sets the search entry's delay to zero; the page doesn't depend on it.
 
@@ -28,17 +28,16 @@ It needs Go, GTK 4, libadwaita, and a display; without one it runs under `xvfb-r
 | `EmptyOnlyWithoutMatches` | The empty label shows, and the list hides, exactly when a search matches nothing. | A blank page, or "no results" over results. |
 | `StackPageFollowsExitNode` | The sidebar entry shows the exit node's location and an attention dot while a Mullvad exit node is in use, and the plain title otherwise. | The sidebar points at the wrong exit node, or hides that one is on. |
 | `RevealShowsNode` | After `Reveal` and its delay, the search is cleared, the node's country is expanded, and the node's row has focus. | Following an exit node link opens the page without showing the node. |
-| `EditedNodeRegrouped` | `GroupedByCountry`, in states where a node's location or hostname changed in place. | See Findings. |
-| `EditedNodeResearched` | `SearchListsMatches` and `EmptyOnlyWithoutMatches`, in those states. | See Findings. |
+| `EditedNodeRegrouped` | `GroupedByCountry`, in states where a node's location or hostname changed in place. | A node that moved stays under its old country, or out of order in its city. |
+| `EditedNodeResearched` | `SearchListsMatches` and `EmptyOnlyWithoutMatches`, in those states. | A search keeps showing a node that no longer matches, or misses one that now does. |
 
-The checks of a state with an in-place edit go under the last two names, so that the main properties keep catching other breaks while the findings stand.
+The checks of a state with an in-place edit go under the last two names, so that a break in `Update`'s edit branch names that branch.
 
 ## Read the result
 
 - `PASS` lists the properties that held after every sequence of steps up to the bound.
 - `FAIL <property>` is a new break. The lines under it are the shortest sequence of steps that breaks it.
-- `KNOWN FINDING still present` is expected for the findings below. The check exits 0 when only they fail.
-- `FIXED? <property> now passes` means a finding is gone. Confirm the fix with a test, then remove it here and from `fvMullvadKnown`. The check exits 1 until you do.
+- `KNOWN FINDING still present` and `FIXED? <property> now passes` apply to entries in `fvMullvadKnown`, which is empty. Add a finding there and under Findings only after confirming it in the code.
 - `TOOL ERROR` means the harness skipped, so GTK did not start, or did not build. Read `out/harness/run.out`.
 - `covered code changed since sync commit` lists the files below that changed. Recheck the harness against them, then move the sync commit.
 
@@ -65,22 +64,20 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `stack-title-stale` | `Update` doesn't set the stack page's title | `StackPageFollowsExitNode` |
 | `reveal-keeps-search` | `Reveal` doesn't clear the search | `RevealShowsNode` |
 | `reveal-no-expand` | `Reveal` doesn't expand the country | `RevealShowsNode` |
+| `edit-not-moved` | `Update` doesn't call `moveNodeRow` for a node that changed country | `EditedNodeRegrouped` |
+| `edit-not-researched` | `Update` doesn't call `searchNode` for an edited node | `EditedNodeResearched` |
 
 ## Findings
 
-Both come from the same branch of `Update`: when a node already has a row and its `NodeView` changed, `Update` updates `row.peer`, the sort keys, the title, and the subtitle, but not `row.country`, and it doesn't set `nodesChanged`, so `applySearch` doesn't run. Mullvad rarely changes a node's hostname or location in place, so the harm is small.
-
-**A node that moves country stays under the old one** (`EditedNodeRegrouped`). The harness's shortest path is n2 moving from Chicago to Frankfurt: the row keeps its place in the USA expander with the title Frankfurt, Germany's expander doesn't list it, and if it was the last node of its old country, that expander stays. The sort in the expander isn't invalidated either, so a changed hostname can leave a row out of order among nodes in the same city.
-
-**A search doesn't see a node's new hostname or location** (`EditedNodeResearched`). Searching for `usa` and then n2 moving to Frankfurt leaves n2 in the results, since its `match` and `score` are from before the move. Changing n1's hostname to one containing `301` while searching for `301` leaves the empty label up. Typing again reruns the search and fixes it.
+None. The two earlier findings, a node that moved country staying under the old one and a search not seeing a node's new hostname or location, came from `Update`'s edit branch. It now moves the row with `moveNodeRow`, searches the node again with `searchNode`, and calls `Changed` on the row so its list box sorts and filters it again. If the node's match changed, `Update` reruns `applySearch`, which also shows or hides the empty label and refilters the list after a search that had matched nothing.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `5a3bc14`
 
 Move the sync commit only after you confirm, at the new commit, that the harness still describes the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-- `internal/ui/mullvadpage.go`: `MullvadPage`, `NewMullvadPage`, `setQuery`, `searching`, `listRowVisible`, `compareListRows`, `expanderTitle`, `Bind`, `Update`, `applySearch`, `Reveal`, `setNodeTitle`, `setNodeFlat`, `removeNodeRow`, `countryHasNodes`, `mullvadSearchFields`, `getLocationRow`, `getExitNodeRow`, `mullvadLongLocationName`, `mullvadLocationName`, `splitCityState`
+- `internal/ui/mullvadpage.go`: `MullvadPage`, `NewMullvadPage`, `setQuery`, `searching`, `listRowVisible`, `compareListRows`, `expanderTitle`, `Bind`, `Update`, `applySearch`, `searchNode`, `Reveal`, `setNodeTitle`, `setNodeFlat`, `removeNodeRow`, `moveNodeRow`, `removeEmptyLocation`, `countryHasNodes`, `mullvadSearchFields`, `getLocationRow`, `getExitNodeRow`, `mullvadLongLocationName`, `mullvadLocationName`, `splitCityState`
 - `internal/ui/mullvadpage.ui`: the page template
 - `internal/ui/widgets.go`: `setSortFunc`, `setFilterFunc`
 - `internal/peersearch/peersearch.go`: `ScoreFields`

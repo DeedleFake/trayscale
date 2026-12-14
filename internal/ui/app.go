@@ -70,6 +70,33 @@ func (a *App) clip(text string) {
 	clipboard.SetText(text)
 }
 
+// enabledExitNode returns the exit node now in use, or the zero
+// NodeView if it can't be found. s is a status read before the exit
+// node was enabled, or nil to read the latest one.
+func (a *App) enabledExitNode(ctx context.Context, s *tsutil.IPNStatus) tailcfg.NodeView {
+	prefs, err := tsutil.Prefs(ctx)
+	if err != nil {
+		return tailcfg.NodeView{}
+	}
+	if s == nil {
+		s, err = a.getIPN(ctx)
+		if err != nil {
+			return tailcfg.NodeView{}
+		}
+	}
+	return s.Peers[prefs.ExitNodeID]
+}
+
+// previousExitNodeFallbackNotice says that turning exit node use on
+// with Previous used a recommended exit node, because Tailscale had no
+// previous exit node remembered.
+func previousExitNodeFallbackNotice(node tailcfg.NodeView) string {
+	if node.Valid() {
+		return locale.Get("No previous exit node was remembered, so Trayscale used the recommended exit node %v", peerName(node))
+	}
+	return locale.Get("No previous exit node was remembered, so Trayscale used a recommended exit node")
+}
+
 func (a *App) notify(title, body string) {
 	// SendNotification requires a registered application.
 	if !a.app.GetIsRegistered() {
@@ -545,12 +572,16 @@ func (a *App) onAppActivate(ctx context.Context) {
 		defer cancel()
 
 		s := gutil.Ptr[glib.Variant](state).GetBoolean()
-		err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection())
+		recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection())
 		if err != nil {
 			slog.Error("failed to set exit node state", "state", s, "err", err)
 			if a.win != nil {
 				a.win.Toast(locale.Get("Failed to toggle exit node"))
 			}
+			return
+		}
+		if recommendedForPrevious && a.win != nil {
+			a.win.Toast(previousExitNodeFallbackNotice(a.enabledExitNode(ctx, nil)))
 		}
 	})
 	useExitNodeAction.SetEnabled(false)
@@ -685,13 +716,10 @@ func (a *App) initTray(ctx context.Context) {
 					return
 				}
 				toggle := !s.ExitNodeActive()
-				err = tsutil.SetUseExitNode(ctx, toggle, sel)
+				recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, toggle, sel)
 				var node tailcfg.NodeView
 				if err == nil && toggle {
-					prefs, err := tsutil.Prefs(ctx)
-					if err == nil {
-						node = s.Peers[prefs.ExitNodeID]
-					}
+					node = a.enabledExitNode(ctx, s)
 				}
 				gutil.IdleAdd(func() {
 					if err != nil {
@@ -704,6 +732,9 @@ func (a *App) initTray(ctx context.Context) {
 						msg := locale.Get("Enabled")
 						if node.Valid() {
 							msg = locale.Get("Enabled: %v", peerName(node))
+						}
+						if recommendedForPrevious {
+							msg = previousExitNodeFallbackNotice(node)
 						}
 						a.notify(locale.Get("Exit node"), msg)
 						return

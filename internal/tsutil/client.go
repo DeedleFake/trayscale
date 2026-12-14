@@ -125,27 +125,32 @@ func (sel ExitNodeSelection) String() string {
 
 // SetUseExitNode turns exit node use on or off. When turning it on,
 // sel determines which exit node is used.
-func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection) error {
+//
+// recommendedForPrevious is true when exit node use was turned on with
+// [SelectPreviousExitNode] and Tailscale had remembered automatic
+// selection that hadn't picked a node, rather than a node, so a
+// recommended exit node was pinned instead.
+func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection) (recommendedForPrevious bool, err error) {
 	if use && sel == SelectRecommendedExitNode {
 		err := useAutoExitNode(ctx)
 		if err == nil {
-			return nil
+			return false, nil
 		}
 		slog.Error("use automatic exit node", "err", err)
-		return errors.Join(err, useSuggestedExitNode(ctx))
+		return false, errors.Join(err, useSuggestedExitNode(ctx))
 	}
 
 	if !use {
-		return DisableExitNode(ctx)
+		return false, DisableExitNode(ctx)
 	}
 
 	useErr := localClient.SetUseExitNode(ctx, true)
 	if useErr != nil {
 		suggestErr := useSuggestedExitNode(ctx)
 		if suggestErr == nil {
-			return nil
+			return false, nil
 		}
-		return errors.Join(useErr, suggestErr)
+		return false, errors.Join(useErr, suggestErr)
 	}
 
 	return keepPreviousExitNode(ctx)
@@ -232,13 +237,17 @@ func useSuggestedExitNode(ctx context.Context) error {
 // restored. Turning exit node use off while automatic selection was on
 // makes the daemon remember that, so turning it back on would resume
 // automatic selection instead of using the previous node.
-func keepPreviousExitNode(ctx context.Context) error {
+//
+// recommendedForPrevious is true when the daemon restored automatic
+// selection that hadn't picked a node, so a recommended exit node was
+// pinned in its place.
+func keepPreviousExitNode(ctx context.Context) (recommendedForPrevious bool, err error) {
 	prefs, err := Prefs(ctx)
 	if err != nil {
-		return fmt.Errorf("get prefs: %w", err)
+		return false, fmt.Errorf("get prefs: %w", err)
 	}
 	if !prefs.AutoExitNode.IsSet() {
-		return nil
+		return false, nil
 	}
 
 	id := prefs.ExitNodeID
@@ -248,8 +257,9 @@ func keepPreviousExitNode(ctx context.Context) error {
 		if err != nil {
 			// Turn it back off rather than leave automatic selection on
 			// with no node. Tailscale remembers automatic mode again.
-			return errors.Join(err, localClient.SetUseExitNode(ctx, false))
+			return false, errors.Join(err, localClient.SetUseExitNode(ctx, false))
 		}
+		recommendedForPrevious = true
 	}
 
 	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
@@ -259,9 +269,9 @@ func keepPreviousExitNode(ctx context.Context) error {
 		ExitNodeIPSet:   true,
 	})
 	if err != nil {
-		return fmt.Errorf("edit prefs: %w", err)
+		return false, fmt.Errorf("edit prefs: %w", err)
 	}
-	return nil
+	return recommendedForPrevious, nil
 }
 
 // AdvertiseExitNode enables and disables exit node advertisement for

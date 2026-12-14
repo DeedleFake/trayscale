@@ -140,6 +140,8 @@ A longer path, the one that needs the `OffWhileWaiting` bound and no overlapping
 
 Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory.
 
+This is still open. When `keepPreviousExitNode` takes the suggestion path, `SetUseExitNode` returns `recommendedForPrevious` true, and the tray's `Exit node` notification or, from the menu, a toast in the window says that no previous exit node was remembered and Trayscale used a recommended one. The notice doesn't change which node is pinned, and it doesn't show when that path fails and turns exit node use back off.
+
 ## Break tests
 
 ```bash
@@ -157,7 +159,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 ## Coverage
 
-Sync commit: `458b970`
+Sync commit: `1db9f20`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

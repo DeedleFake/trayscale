@@ -162,7 +162,7 @@ NewSuggestion ==
 
 \* ---------------- One toggle, one LocalAPI call per step ----------------
 
-\* Recommended: useAutoExitNode (tc:195-204), then setPrefsLocked resolves it.
+\* Recommended: useAutoExitNode (tc:200-209), then setPrefsLocked resolves it.
 UseAutoExitNode ==
   /\ req.pc = "rAuto"
   /\ auto' = TRUE
@@ -171,7 +171,7 @@ UseAutoExitNode ==
   /\ Go("done")
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* Previous: localClient.SetUseExitNode(true) (tc:142) -> SetUseExitNodeEnabled.
+\* Previous: localClient.SetUseExitNode(true) (tc:147) -> SetUseExitNodeEnabled.
 EnableExitNode ==
   /\ req.pc = "pEnable"
   /\ LET next == IF PreviousPinsRestoredAuto THEN "kRead" ELSE "done" IN
@@ -179,7 +179,7 @@ EnableExitNode ==
         /\ Go(next)
         /\ UNCHANGED <<auto, eid, lastUsed>>
      ELSE IF prior = "" THEN                                    \* ll:5490-5495 error
-        /\ Go("fSuggest")                                       \* tc:143-148
+        /\ Go("fSuggest")                                       \* tc:148-153
         /\ UNCHANGED <<auto, eid, lastUsed>>
      ELSE IF prior = "A" THEN                                   \* ll:5498-5505
         /\ auto' = TRUE
@@ -192,7 +192,7 @@ EnableExitNode ==
         /\ Go(next)
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* useSuggestedExitNode -> suggestExitNode (tc:211-229). tailscaled answers an
+\* useSuggestedExitNode -> suggestExitNode (tc:216-234). tailscaled answers an
 \* empty ID, not an error, when it has nothing to recommend (api:1845-1900).
 FallbackSuggest ==
   /\ req.pc = "fSuggest"
@@ -211,15 +211,15 @@ FallbackPin ==
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* keepPreviousExitNode reads prefs (tc:236-239).
+\* keepPreviousExitNode reads prefs (tc:245-248).
 KeepReadPrefs ==
   /\ req.pc = "kRead"
-  /\ IF ~auto THEN Go("done")                                   \* tc:240-242
-     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")              \* tc:246
+  /\ IF ~auto THEN Go("done")                                   \* tc:249-251
+     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")              \* tc:255
      ELSE GoId("kPin", eid)
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* suggestExitNode inside keepPreviousExitNode (tc:247-252).
+\* suggestExitNode inside keepPreviousExitNode (tc:256-261).
 KeepSuggest ==
   /\ req.pc = "kSuggest"
   /\ IF sugg # "none" THEN GoId("kPin", sugg)
@@ -228,7 +228,7 @@ KeepSuggest ==
      ELSE Fail
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* The pin's EditPrefs (tc:255-260). adjustEditPrefsLocked empties it while
+\* The pin's EditPrefs (tc:265-270). adjustEditPrefsLocked empties it while
 \* the daemon still holds the placeholder (ll:5662-5666), and an empty
 \* ExitNodeID zeroes the prior (ll:5656-5660).
 KeepPin ==
@@ -241,14 +241,14 @@ KeepPin ==
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) after a failed pin (tc:251).
+\* localClient.SetUseExitNode(false) after a failed pin (tc:260).
 KeepUndo ==
   /\ req.pc = "kUndo"
   /\ DisableInTailscale
   /\ Fail
   /\ UNCHANGED <<sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* Off: DisableExitNode (tc:157-162) -> pinAutoExitNode reads prefs (tc:169-181).
+\* Off: DisableExitNode (tc:162-167) -> pinAutoExitNode reads prefs (tc:174-186).
 OffReadPrefs ==
   /\ req.pc = "oRead"
   /\ IF OffPinsAutoNode /\ auto /\ eid \in Nodes
@@ -256,7 +256,7 @@ OffReadPrefs ==
        ELSE Go("oOff")
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* pinAutoExitNode's EditPrefs (tc:183-191).
+\* pinAutoExitNode's EditPrefs (tc:188-196).
 OffPin ==
   /\ req.pc = "oPin"
   /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN              \* ll:5662-5666
@@ -266,7 +266,7 @@ OffPin ==
   /\ Go("oOff")
   /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) (tc:161).
+\* localClient.SetUseExitNode(false) (tc:166).
 OffDisable ==
   /\ req.pc = "oOff"
   /\ DisableInTailscale

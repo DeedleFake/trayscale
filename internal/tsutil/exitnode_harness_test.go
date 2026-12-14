@@ -77,7 +77,10 @@ func harnessExitNodes(t *testing.T) (recommended, other tailcfg.StableNodeID) {
 func TestHarnessPreviousWithNothingToUse(t *testing.T) {
 	useHarness(t, "TSHARNESS_NOSUGGEST_SOCKET")
 
-	err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	recommendedForPrevious, err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	if recommendedForPrevious {
+		t.Error("a failed turn on reported a recommended exit node for Previous")
+	}
 	if err == nil {
 		t.Fatalf("turning on reported success with ExitNodeID %q", harnessPrefs(t).ExitNodeID)
 	}
@@ -89,15 +92,18 @@ func TestHarnessPreviousWithNothingToUse(t *testing.T) {
 func TestHarnessPreviousAfterWaitingRecommended(t *testing.T) {
 	useHarness(t, "TSHARNESS_NOSUGGEST_SOCKET")
 
-	if err := SetUseExitNode(t.Context(), true, SelectRecommendedExitNode); err != nil {
+	if _, err := SetUseExitNode(t.Context(), true, SelectRecommendedExitNode); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetUseExitNode(t.Context(), false, SelectRecommendedExitNode); err != nil {
+	if _, err := SetUseExitNode(t.Context(), false, SelectRecommendedExitNode); err != nil {
 		t.Fatal(err)
 	}
 
-	err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	recommendedForPrevious, err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
 	prefs := harnessPrefs(t)
+	if recommendedForPrevious {
+		t.Error("a failed turn on reported a recommended exit node for Previous")
+	}
 	if err == nil {
 		t.Fatalf("turning on reported success with ExitNodeID %q", prefs.ExitNodeID)
 	}
@@ -141,8 +147,12 @@ func TestHarnessPreviousAfterTurningOffElsewhere(t *testing.T) {
 				t.Fatalf("still using %q after turning it off", id)
 			}
 
-			if err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode); err != nil {
+			recommendedForPrevious, err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if recommendedForPrevious {
+				t.Error("Previous reported a recommended exit node, but Tailscale remembered the node")
 			}
 			prefs := harnessPrefs(t)
 			if prefs.ExitNodeID != node || prefs.AutoExitNode.IsSet() {
@@ -156,7 +166,7 @@ func TestHarnessPreviousAfterRecommended(t *testing.T) {
 	useHarness(t, "TSHARNESS_SOCKET")
 	recommended, _ := harnessExitNodes(t)
 
-	if err := SetUseExitNode(t.Context(), true, SelectRecommendedExitNode); err != nil {
+	if _, err := SetUseExitNode(t.Context(), true, SelectRecommendedExitNode); err != nil {
 		t.Fatal(err)
 	}
 	prefs := harnessPrefs(t)
@@ -167,8 +177,12 @@ func TestHarnessPreviousAfterRecommended(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode); err != nil {
+	recommendedForPrevious, err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if recommendedForPrevious {
+		t.Error("Previous reported a recommended exit node, but Tailscale remembered the resolved node")
 	}
 	prefs = harnessPrefs(t)
 	if prefs.ExitNodeID != recommended || prefs.AutoExitNode.IsSet() {

@@ -26,7 +26,8 @@ CONSTANTS
   WindowClearsEngine,      \* win: Update IPNStatus sets win.engine = nil when !online
   NeedsAuthPrompts,        \* app: setRunning offers login instead of SetRunning when NeedsAuth
   LoginWaitsAfterStart,    \* app: login calls StartLogin, then a.bus.Next
-  SetRunningHolds,         \* bus: SetRunning increments holds before run and decrements after
+  SetRunningHolds,         \* bus: SetRunning sends holds <- 1 before run; Run publishes only while holds = 0
+  SetRunningReleases,      \* bus: SetRunning sends holds <- -1 after run; a missing send leaves the hold
   SetRunningResendsOnFail, \* bus: SetRunning queues resend when run returns an error
   WatchSendsNoState,       \* bus: watch publishes a synthetic NoState after the connection drops
   FilesGatedOnline,        \* files: run only checks while Bus.latest is online
@@ -41,17 +42,17 @@ VARIABLES
   busConn,      \* watchOnce has a live bus connection (bus:165)
   pending,      \* status waiting to be published, or [ok |-> FALSE]
   holds,        \* SetRunning hold count (bus:86, bus:109-110)
-  resend,       \* resend request queued (bus:52, bus:307-310)
+  resend,       \* resend request queued (bus:52, bus:341-346)
   latest,       \* last status passed to New (bus:34)
-  mainQ,        \* IdleAdd queue (app:826, gutil:62)
-  online,       \* App.online (app:41, app:260-262)
+  mainQ,        \* IdleAdd queue (app:819, gutil:62)
+  online,       \* App.online (app:41, app:265-266)
   engine,       \* App.engine is set (app:53)
   winEngine,    \* MainWindow.engine is set (win:73, win:312)
   waiting,      \* App.waiting is set (app:58)
   appState,     \* last IPN state shown by showIPN
   switchOn,     \* the window's status switch (win:354-358)
   needsAuthUI,  \* OfflinePage.NeedsAuthGroup (off:39)
-  prompt,       \* the "Login Required" confirmation is showing (app:385)
+  prompt,       \* the "Login Required" confirmation is showing (app:389-400)
   runPc,        \* SetRunning: idle, held, releasing
   runUp,        \* the SetRunning direction
   runFail,      \* this SetRunning call returns an error
@@ -121,7 +122,7 @@ Init ==
 
 \* ---------------- App / window (main thread) ----------------
 
-\* app:258-290, win:307-331, off:37-42, win:354-358.
+\* app:260-295, win:307-331, off:37-42, win:354-358.
 ShowIPN(s) ==
   /\ online' = OnlineOf(s.state)
   /\ appState' = s.state
@@ -141,7 +142,7 @@ ApplyEngine ==
 
 \* ---------------- Bus ----------------
 
-\* bus:119-126. New does IdleAdd(a.update) (app:826-828). fire(changePublished)
+\* bus:119-126. New does IdleAdd(a.update) (app:819). fire(changePublished)
 \* happens after New, so Next unblocks on this publish (bus:259-272).
 BusPublishes ==
   /\ pending.ok
@@ -210,14 +211,14 @@ StartHold(up, fail) ==
   /\ runPc' = "held"
   /\ runUp' = up
   /\ runFail' = fail
-  /\ holds' = IF SetRunningHolds THEN 1 ELSE 0   \* bus:290-296
+  /\ holds' = IF SetRunningHolds THEN 1 ELSE 0   \* bus:330
   /\ lastUpAuth' = (up /\ NeedsAuthOf(latest.state))
   /\ lastUpRan' = TRUE
   /\ lastUpPrompt' = FALSE
   /\ lastUpDone' = FALSE
 
-\* app:378-407, win:770-793, tray OnConnToggle -> app:421-438.
-\* The switch moves first (win:117-122). setRunning reads Latest (app:380).
+\* app:378-411, win:761-784, tray OnConnToggle (app:668) calls toggleConn (app:423-442).
+\* The switch moves first (win:117-122). setRunning reads Latest (app:384).
 UserToggles ==
   /\ runPc = "idle"
   /\ loginPc \in {"idle", "opened", "failed"}
@@ -226,8 +227,8 @@ UserToggles ==
   /\ budget.toggles < MaxToggles
   /\ LET up == ~OnlineOf(latest.state) IN
        \/ /\ up /\ NeedsAuthOf(latest.state) /\ NeedsAuthPrompts
-          /\ prompt' = TRUE            \* app:385-396
-          /\ switchOn' = FALSE         \* !sent reverts the switch (win:787-788)
+          /\ prompt' = TRUE            \* app:389-400
+          /\ switchOn' = FALSE         \* !sent reverts the switch (win:779)
           /\ lastUpAuth' = TRUE
           /\ lastUpRan' = FALSE
           /\ lastUpPrompt' = TRUE
@@ -250,8 +251,9 @@ UserToggles ==
                          appState, needsAuthUI, prompt, loginPc, nextReady,
                          awaitingURL, sawURL, opened, downNoted, filesDrained>>
 
-\* The CLI call, bus:315-326 / tc:50-57, then the unbuffered holds <- -1
-\* (bus:301-304), which Run applies before SetRunning queues a resend.
+\* The CLI call, bus:333, bus:350-360 / tc:50-57, then the unbuffered
+\* holds <- -1 (bus:336-339), which Run applies before SetRunning queues
+\* a resend. A missing -1 send leaves the hold taken.
 SetRunningFinishes ==
   /\ runPc = "held"
   /\ IF ~daemonUp \/ runFail
@@ -261,14 +263,14 @@ SetRunningFinishes ==
           /\ pending' = St(dState', dBrowse')   \* last notify while held (bus:102)
           \* Stopped and Running are the states Start/Stop settle on. Starting
           \* notifies during a successful up are overwritten in pending.
-  /\ holds' = 0
+  /\ holds' = IF SetRunningReleases THEN 0 ELSE holds  \* bus:336-339
   /\ runPc' = "releasing"
   /\ UNCHANGED <<daemonUp, busConn, resend, latest, mainQ, online, engine,
                  winEngine, waiting, appState, switchOn, needsAuthUI, prompt,
                  runUp, runFail, loginPc, nextReady, awaitingURL, sawURL, opened,
                  lastUpAuth, lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget, filesDrained>>
 
-\* bus:306-310, after the hold has been released.
+\* bus:341-346, after the hold has been released.
 SetRunningQueuesResend ==
   /\ runPc = "releasing"
   /\ runPc' = "idle"
@@ -315,7 +317,7 @@ LoginStarts ==
                  needsAuthUI, prompt, runPc, runUp, runFail, lastUpAuth,
                  lastUpRan, lastUpPrompt, lastUpDone, downNoted, filesDrained>>
 
-\* app:391-393: the confirmation's Accept calls ActivateAction("login").
+\* app:395-398: the confirmation's Accept calls ActivateAction("login").
 UserConfirmsLogin ==
   /\ prompt
   /\ prompt' = FALSE
@@ -346,7 +348,7 @@ LoginSubscribes ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget, filesDrained>>
 
-\* bus:259-272, app:645-647. Next returns latest after a publish that
+\* bus:259-272, app:642. Next returns latest after a publish that
 \* happened after it subscribed.
 LoginSeesStatus ==
   /\ loginPc = "waiting"
@@ -364,7 +366,7 @@ LoginSeesStatus ==
                  awaitingURL, sawURL, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget, filesDrained>>
 
-\* app:610, app:641-643: the 10s context times out waiting for Next.
+\* app:614: the 10s context times out waiting for Next.
 \* Enabled only when nothing still in flight would unblock Next.
 LoginTimesOut ==
   /\ loginPc = "waiting"
@@ -457,7 +459,7 @@ DaemonReturns ==
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget, filesDrained>>
 
-\* bus:165-180, then the initial state notify (bus:184, bus:369-378).
+\* bus:165-180, then the initial state notify (bus:183-216).
 WatchReconnects ==
   /\ daemonUp
   /\ ~busConn

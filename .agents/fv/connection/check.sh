@@ -109,8 +109,11 @@ login_waits_after_start() {
 flag LoginWaitsAfterStart "$(login_waits_after_start)"
 flag SetRunningHolds "$(all \
   "$(anchor $BUS 'func \(b \*Bus\) SetRunning\('"$FUNC_BODY"'case b\.holds <- 1:')" \
-  "$(anchor $BUS 'select \{\s*case <-b\.stopped:\s*case b\.holds <- -1:')" \
   "$(anchor $BUS 'if pending != nil && holds == 0 \{\s*b\.publish\(pending\)')")"
+# The release is its own fact. A missing holds <- -1 still takes the hold
+# (SetRunningHolds) and leaves it held, so NoDeadlock fails. Folding the
+# release into SetRunningHolds encoded "no hold" and the deadlock check passed.
+flag SetRunningReleases "$(anchor $BUS 'select \{\s*case <-b\.stopped:\s*case b\.holds <- -1:')"
 flag SetRunningResendsOnFail "$(anchor $BUS 'if err != nil \{\s*select \{\s*case b\.resend <- struct\{\}\{\}:')"
 flag WatchSendsNoState "$(anchor $BUS 'if connected \|\| !down \{\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*down = true\s*if !send\(busEvent\{status: IPNStatus\{State: ipn\.NoState\}\.copy\(\)\}\)')"
 flag FilesGatedOnline "$(all \

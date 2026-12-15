@@ -44,7 +44,8 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `WindowClearsEngine` | `MainWindow.Update` sets `win.engine = nil` when the status is not online | `OfflineIdleAndCleared` |
 | `NeedsAuthPrompts` | `setRunning` offers a login confirmation instead of `SetRunning` when `NeedsAuth()`, and `NeedsAuth` is `State == NeedsLogin` | `NeedsAuthPromptsLogin` |
 | `LoginWaitsAfterStart` | `login` calls `StartLogin`, then `a.bus.Next`, or `WaitBrowseURL` runs `fn` before taking a cursor. FALSE is the subscribe-first order in `WaitBrowseURL` | none: `LoginSeesBrowseURL` holds when this is FALSE |
-| `SetRunningHolds` | `SetRunning` sends `holds <- 1` before `run` and `holds <- -1` after, and `Run` publishes only while `holds == 0` | none in these bounds: publishing the steps on the way still settles on the same state |
+| `SetRunningHolds` | `SetRunning` sends `holds <- 1` before `run`, and `Run` publishes only while `holds == 0` | none in these bounds: skipping the hold still settles on the same state |
+| `SetRunningReleases` | `SetRunning` sends `holds <- -1` after `run` returns | `NoDeadlock`: the call returns to idle while the hold is still taken, so publishing stays held |
 | `SetRunningResendsOnFail` | `SetRunning` queues `resend` when `run` returns an error | `SetRunningHoldReleases`: the switch stays flipped after a failed start that published nothing |
 | `WatchSendsNoState` | `watch` sends a synthetic `NoState` when the bus connection drops | `DaemonReconnectResyncs` |
 | `FilesGatedOnline` | `filesRun.run` checks that `Bus.latest` is online at the top of its loop and resets instead of checking when it isn't | none on its own: the only lists that reach the main thread while offline are the finding's, and its control takes lists away |
@@ -66,7 +67,7 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | Model action | Code |
 |---|---|
 | `UserToggles` | The window's status switch (`setStatus` → `setRunning`) or the tray's `OnConnToggle` (`toggleConn` → `setRunning`). `setRunning` reads `Latest`. If that is `NeedsLogin`, it offers a confirmation and does not call `SetRunning`. The switch is turned back when it didn't try (`!sent`). |
-| `SetRunningFinishes` | `Bus.SetRunning` running `tailscale up` or `down`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `up` are overwritten in `pending`. |
+| `SetRunningFinishes` | `Bus.SetRunning` running `tailscale up` or `down`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. When that send is absent the hold was still taken and is still held when the call returns to idle. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `up` are overwritten in `pending`. |
 | `SetRunningQueuesResend` | After the hold is released, a failed call queues `resend` so `New` is passed the last published status again. |
 | `BusPublishes` | `Bus.publish`: it swaps `b.latest`, its `New` does `IdleAdd(a.update)`, and it fires `changePublished`. It waits while `SetRunning` holds publishing. Engine updates are not held. |
 | `BusResends` | The `resend` arm of `Run`: `New(latest)` again, without `changePublished`. |

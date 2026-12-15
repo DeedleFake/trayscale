@@ -31,7 +31,7 @@ It needs Go with cgo and GTK 4 (no display). All three harnesses take about 3 se
 | `KeptEntriesNotReplaced` | Every entry `UpdateStrings` keeps is the same `GtkStringObject` it was before. | A dropdown's selection jumps or resets on every update. |
 | `SequenceReadOnce` | `UpdateStrings` reads `s` once, as its doc comment promises. | A single-pass sequence yields nothing the second time, and the model empties. |
 | `LibcLoadsLocale` | After `SanitizeEnvironment`, `setlocale(LC_ALL, "")` succeeds in the real libc. | glibc prints "Cannot set LC_* to default locale" and GTK can hang at startup. |
-| `UILanguageKept` | The language gettext would pick (`LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG`) is the same before and after `SanitizeEnvironment`. | The UI comes up in English for a user who asked for Japanese. |
+| `UILanguageKept` | The language gettext would pick (`LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG`) is the literal tag for that locale, before and after `SanitizeEnvironment`. | The UI comes up in English for a user who asked for Japanese. |
 | `NoopWhenSupported` | When libc has every locale named, `SanitizeEnvironment` changes nothing. | A working locale setup is replaced with C.UTF-8, and dates and numbers lose their format. |
 | `NewestReleaseVersion` | `ReleaseNotes` returns the version of the first `<release>` in the metainfo. | The About dialog names the wrong release. |
 | `NewestReleaseNotes` | The notes `ReleaseNotes` returns have the same elements and text as that release's `<description>`, read with `encoding/xml`'s struct mapping. | The About dialog shows notes from another release, or loses some. |
@@ -47,7 +47,7 @@ It needs Go with cgo and GTK 4 (no display). All three harnesses take about 3 se
 ## Bounds
 
 - `UpdateStrings`: every model of 0 to 3 entries and every `s` of 0 to 4 values over `a`, `b`, `c`, `d`, duplicates included on both sides. That is 28,985 pairs.
-- `SanitizeEnvironment`: every combination of unset, `C`, `C.UTF-8`, `en_US.UTF-8`, `ja`, `ja_JP.UTF-8`, and `de_DE@euro` across `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LC_CTYPE`, and `LANG`, which is 16,807 environments. The harness asks `libcSupports` which of them this machine has and prints the split. The run is only meaningful when some are missing, as `ja` is on most systems.
+- `SanitizeEnvironment`: every combination of unset, `C`, `C.UTF-8`, `en_US.UTF-8`, `ja`, `ja_JP.UTF-8`, and `de_DE@euro` across `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LC_CTYPE`, and `LANG`, which is 16,807 environments. `UILanguageKept` does not call `languageFromLocale`. Each locale string has a literal tag: none for empty and the C locales (`C`, `C.UTF-8`, `C.utf8`, `c.utf8`), `en_US` for `en_US.UTF-8`, `ja` for `ja`, `ja_JP` for `ja_JP.UTF-8`, and `de_DE` for `de_DE@euro`. The check also feeds `pt-BR` and `de_DE.UTF-8@euro`, which that value list does not generate, and requires the tags `pt_BR` and `de_DE`. A rewritten preference must be that tag. An unchanged preference string keeps the tag the table gives it. The harness asks `libcSupports` which of them this machine has and prints the split. The run is only meaningful when some are missing, as `ja` is on most systems.
 - `ReleaseNotes`: the embedded `dev.deedles.Trayscale.metainfo.xml`, which is its only input. Other metainfo layouts are not checked, because `trayscale.Assets` is a fixed `embed.FS` and the harness can't swap it without a hook in product code. Run this check after the release script edits the metainfo.
 
 Not covered here:
@@ -72,6 +72,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `strings-read-twice` | `UpdateStrings` reads `s` a second time | `SequenceReadOnce` |
 | `locale-no-lc-all` | `SanitizeEnvironment` doesn't set `LC_ALL` to the fallback | `LibcLoadsLocale` |
 | `locale-no-language-copy` | `SanitizeEnvironment` doesn't copy the language into `LANGUAGE` | `UILanguageKept` |
+| `locale-empty-language-tag` | `languageFromLocale` returns no tag | `UILanguageKept` |
 | `locale-always-sanitize` | `SanitizeEnvironment` rewrites the environment even when every locale exists | `NoopWhenSupported` |
 | `notes-no-stop` | `ReleaseNotes` keeps going after the first release's description | `NewestReleaseVersion` |
 | `notes-stop-at-app-description` | `ReleaseNotes` stops at the app's own `<description>`, before any release | `NewestReleaseVersion` |
@@ -79,7 +80,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `a49ed4b`
 
 Move the sync commit only after you confirm, at the new commit, that the harnesses still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

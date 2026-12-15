@@ -5,6 +5,7 @@ strings-recreate-kept	internal/listmodels/listmodels.go	s/if state\[v\] == unwan
 strings-read-twice	internal/listmodels/listmodels.go	s/want := slices\.Collect\(s\)/want := slices.Collect(s)\n\t_ = slices.Collect(s)/	SequenceReadOnce	--only SequenceReadOnce
 locale-no-lc-all	internal/locale/locale.go	s/\t_ = os\.Setenv\("LC_ALL", fallback\)\n//	LibcLoadsLocale	--only LibcLoadsLocale
 locale-no-language-copy	internal/locale/locale.go	s/_ = os\.Setenv\("LANGUAGE", lang\)/_ = lang/	UILanguageKept	--only UILanguageKept
+locale-empty-language-tag	internal/locale/locale.go	s/func languageFromLocale\(s string\) string \{\n\ts = strings\.TrimSpace\(s\)/func languageFromLocale(s string) string {\n\treturn ""\n\ts = strings.TrimSpace(s)/	UILanguageKept	--only UILanguageKept
 locale-always-sanitize	internal/locale/locale.go	s/if !needsLocaleSanitize\(\) \{/if false {/	NoopWhenSupported	--only NoopWhenSupported
 notes-no-stop	internal/metadata/metadata.go	s/\t\t\t\tbreak loop\n/\t\t\t\tcontinue loop\n/	NewestReleaseVersion	--only NewestReleaseVersion
 notes-stop-at-app-description	internal/metadata/metadata.go	s/if release != "" && t\.Name\.Local == "description" \{/if t.Name.Local == "description" {/	NewestReleaseVersion	--only NewestReleaseVersion

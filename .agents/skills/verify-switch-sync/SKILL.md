@@ -121,4 +121,5 @@ Move the sync commit forward only after you confirm, at the new commit, that the
 - `internal/ui/peerpage.go`: the `Use as exit node` switch's handler, `updateIPN`
 - `internal/ui/mullvadpage.go`: each node's switch handler, the `set` call in `Update`
 - `internal/tsutil/bus.go`: `Bus.Run`, `Bus.publish`
+- `internal/ui/app.go`: `Bus.New` IdleAdds `App.update`
 - `go.mod`: the `tailscale.com` version

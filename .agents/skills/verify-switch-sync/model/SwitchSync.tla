@@ -37,7 +37,7 @@ VARIABLES
   state,     \* GtkSwitch state, the checked look (gs set_state)
   anim,      \* a click's toggle animation is running (gs begin_toggle_animation)
   val, synced, \* cachedSwitch fields (wid:38-42)
-  updated,   \* a status has reached set; on the peer page, c.init (peer:266)
+  updated,   \* a status has reached set; on the peer page, c.init (peer:353)
   spurious,  \* a status update made the handler call the LocalAPI
   budget
 
@@ -63,7 +63,7 @@ Init ==
 \* ---------------- The LocalAPI call in the handler ----------------
 
 \* Outcomes of the handler's call for s. "ok": tailscaled takes s, and
-\* notifies only if that changed its prefs (ll:5833-5835, ll:5962).
+\* notifies only if that changed its prefs (ll:5831-5832, ll:5962).
 \* "dropped": the call succeeds, but tailscaled keeps its value and
 \* notifies, as when a page pick lands while Recommended still holds the
 \* auto:any placeholder (ll:5662-5666). "fail": the call returns an error.

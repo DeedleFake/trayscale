@@ -30,7 +30,7 @@ It needs Go, GTK 4, libadwaita, and a display; without one it runs under `xvfb-r
 
 - `PASS` lists the properties that held after every sequence of steps up to the bound.
 - `FAIL <property>` is a new break. The lines under it are the shortest sequence of steps that breaks it.
-- `KNOWN FINDING still present` is expected for the finding below. The check exits 0 when only it fails.
+- `KNOWN FINDING still present` is expected for the finding below, and only when the rows are that one row for A and A2 with A2 current. Any other `EachProfileListed` mismatch is `FAIL` and the check exits 1. The check exits 0 when only the known row fails.
 - `FIXED? <property> now passes` means the finding is gone. Confirm the fix with a test, then remove it here and from `fvDropKnown`. The check exits 1 until you do.
 - `TOOL ERROR` means the harness skipped, so GTK did not start, or did not build. Read `out/harness/run.out`.
 - `covered code changed since sync commit` lists the files below that changed. Recheck the harness against them, then move the sync commit.
@@ -53,10 +53,11 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `no-update-guard` | the handler ignores `updatingProfiles` and switches to the current profile | `ListNeverSwitches` |
 | `no-reselect` | `updateProfiles` doesn't select the current row | `CurrentProfileSelected` |
 | `lookup-wrong-name` | the handler finds the first profile whose name differs from the row | `PickSwitchesToRow` |
+| `extra-row` | `updateProfiles` also yields `zzz-extra@example.com`, a row no profile has | `EachProfileListed` |
 
 ## Findings
 
-**Two profiles with the same name share one row** (`EachProfileListed`). The same login on two tailnets gives two profiles with the same `Name`. `updateProfiles` builds the rows from names with `listmodels.UpdateStrings`, which keeps one row per string, and the `selected-item` handler finds the profile by name with `slices.IndexFunc`, so it always picks the first. From the window you can't switch between the two; the tray's submenu uses IDs and can. The harness's path is a single list of A and A2 with A2 current. The `TODO` above the lookup in `NewMainWindow` says the same.
+**Two profiles with the same name share one row** (`EachProfileListed`). The same login on two tailnets gives two profiles with the same `Name`. `updateProfiles` builds the rows from names with `listmodels.UpdateStrings`, which keeps one row per string, and the `selected-item` handler finds the profile by name with `slices.IndexFunc`, so it always picks the first. From the window you can't switch between the two; the tray's submenu uses IDs and can. The harness's path is a single list of A and A2 with A2 current, shown as one row. That is the only counterexample recorded as this finding. A row the profiles do not have, or any other mismatch, fails the check. The `TODO` above the lookup in `NewMainWindow` says the same.
 
 ## Keep it in step
 

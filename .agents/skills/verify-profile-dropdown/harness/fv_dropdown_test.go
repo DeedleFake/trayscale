@@ -82,11 +82,21 @@ var fvDropOps = func() []string {
 	return ops
 }()
 
+// fvDropListed remembers the documented EachProfileListed failure.
+// The known finding is one row for A and A2 with A2 current. A
+// different mismatch is a new break, so it is stored on fvProps
+// instead of here.
+type fvDropListed struct {
+	sawDup bool
+	why    string
+}
+
 type fvDropWorld struct {
-	props *fvProps
-	a     *App
-	sw    *fvDropSwitches
-	last  *tsutil.ProfileStatus
+	props  *fvProps
+	a      *App
+	sw     *fvDropSwitches
+	last   *tsutil.ProfileStatus
+	listed *fvDropListed
 }
 
 func fvDropPump(wait time.Duration) {
@@ -132,8 +142,22 @@ func (w *fvDropWorld) step(op string, seq []string) {
 		}
 		slices.Sort(names)
 		rows := w.rows()
-		p.check("EachProfileListed", slices.Equal(rows, names),
-			"profiles %v are listed as rows %v\n%v", names, rows, trace)
+		if fvDropDupList(status) {
+			w.listed.sawDup = true
+		}
+		switch {
+		case slices.Equal(rows, names):
+			p.check("EachProfileListed", true, "")
+		case fvDropDocumentedRows(status, rows):
+			// Not recorded yet. A later mismatch that is not this row
+			// must stay the failure report() prints.
+			if w.listed.why == "" {
+				w.listed.why = fmt.Sprintf("profiles %v are listed as rows %v\n%s", names, rows, trace)
+			}
+		default:
+			p.check("EachProfileListed", false,
+				"profiles %v are listed as rows %v\n%v", names, rows, trace)
+		}
 	} else {
 		i, _ := strconv.Atoi(strings.TrimPrefix(op, "the user picks row "))
 		rows := w.rows()
@@ -208,19 +232,45 @@ func TestFVProfileDropDown(t *testing.T) {
 	t.Cleanup(func() { srv.Close() })
 	tsutil.FVUseSocket(sock)
 
-	props := fvNewProps(t, []string{"ListNeverSwitches", "EachProfileListed", "PickSwitchesToRow", "CurrentProfileSelected"}, fvDropKnown...)
+	props := fvNewProps(t, []string{"ListNeverSwitches", "EachProfileListed", "PickSwitchesToRow", "CurrentProfileSelected"})
+	listed := &fvDropListed{}
 	fvExplore(t, depth, fvDropOps,
 		func() *fvDropWorld {
 			fvDropID++
 			a := &App{app: newTestApp(t, "fv-drop-"+strconv.Itoa(fvDropID)), files: new(tsutil.Files), profiles: new(tsutil.Profiles)}
 			a.onAppActivate(fvDropCtx)
 			fvDropPump(0)
-			return &fvDropWorld{props: props, a: a, sw: fvDropServer}
+			return &fvDropWorld{props: props, a: a, sw: fvDropServer, listed: listed}
 		},
 		func(w *fvDropWorld, op string, seq []string) { w.step(op, seq) },
 		(*fvDropWorld).fingerprint, (*fvDropWorld).done)
+	// The known finding stays known only for its one counterexample.
+	// Anything else already in failed is a new break.
+	if _, bad := props.failed["EachProfileListed"]; !bad && (listed.why != "" || listed.sawDup) {
+		for _, k := range fvDropKnown {
+			props.known[k] = true
+		}
+		if listed.why != "" {
+			props.check("EachProfileListed", false, "%s", listed.why)
+		}
+	}
 	props.report()
 }
 
-// fvDropKnown are the findings in SKILL.md.
+// fvDropDupList is the list in Findings: A and A2, same name, A2 current.
+func fvDropDupList(status *tsutil.ProfileStatus) bool {
+	if status == nil || status.Profile.ID != fvDropA2.ID || len(status.Profiles) != 2 {
+		return false
+	}
+	a, a2 := status.Profiles[0], status.Profiles[1]
+	return a.ID == fvDropA.ID && a2.ID == fvDropA2.ID && a.Name == a2.Name
+}
+
+// fvDropDocumentedRows is that list shown as one row of the shared name.
+func fvDropDocumentedRows(status *tsutil.ProfileStatus, rows []string) bool {
+	return fvDropDupList(status) && len(rows) == 1 && rows[0] == fvDropA.Name
+}
+
+// fvDropKnown are the findings in SKILL.md. EachProfileListed is applied
+// only when the counterexample is fvDropDocumentedRows.
 var fvDropKnown = []string{"EachProfileListed"}

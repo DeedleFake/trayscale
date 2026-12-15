@@ -49,6 +49,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `ResetOnProfile` | `run` resetting when a list's profile isn't `r.profile` before `push` | `NoStrayFileNotice` in `switches` |
 | `OpenChecksProfile` | `Files.Open` calling `checkProfile` before and after `getWaitingFile`, and `saveFile` opening through it | `NoWrongSave` in `autosave` |
 | `DeleteChecksProfile` | `Files.Delete` calling `checkProfile` before `deleteWaitingFile`, and `deleteSaved` and the delete button passing the list's profile | `NoUncheckedWrongDelete` in `autosave` |
+| `DeleteDropsFile` | `Files.Delete` calling `deleteWaitingFile` after that check | `SavedFilesCleared` in `autosave`. A missing call leaves the saved name waiting. It does not catch a pending add that runs only after `Refresh` has pushed the list and the main thread has applied it; that stays one step with the failed check |
 | `SaveDefersDelete` | `deleteSaved` adding the file to `a.pending` on `ErrProfileChanged` | `SavedFilesCleared` in `returns` |
 | `RetriesPending` | `App.update`'s `FileStatus` case calling `retryPendingDeletes`, which deletes the pending files of the list's profile that are still waiting | `SavedFilesCleared` in `returns` |
 | `RefreshRepeats` | `check` setting `again` for a `Refresh` while a check that doesn't wait is in flight | none: the next `Interval` check fixes the list, so this only makes it up to 5 seconds late, which the untimed model doesn't measure |
@@ -64,6 +65,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `DropDownSwitchOffMain` | the drop-down's `selected-item` handler calling `app.profiles.Switch` inside `go func()` | `SwitchOffMainThread` |
 | `DeleteOffMain` | the self page's delete confirmation calling `a.files.Delete` inside `go func()` | `FileOpsOffMainThread` |
 | `SelfPageFillsFiles` | `SelfPage.init` calling `page.fileModel.Set(a.waiting.Files)` and then setting `page.fileProf = a.waiting.Profile` | `FilesSettle` |
+| `RowsUseListProfile` | `SelfPage.init` and `UpdateFiles` setting `fileProf` from the list just shown | `NoStaleFilesShown` and `NoStaleFilesAfterHold` in `files`, where no switch happens. FALSE records those rows as the other profile |
 | `NoticesFromArrivals` | `App.update`'s `FileStatus` case notifying only for a file whose name is in `status.Arrived`. FALSE gives the list diff against `a.waiting` that came before it | none in these bounds: `push` already compares with the last list |
 | `HoldGatesFiles` | `App.update`'s `FileStatus` case updating the window only `if a.win != nil && !a.hold.active()` | none: the settle properties don't look during a hold |
 | `HoldReplaysFiles` | `setSwitching(false)` calling `syncWindow`, which shows `*a.waiting` when it is not nil | none on its own: the stale-row findings are `NoStaleFilesShown` and `NoStaleFilesAfterHold`, from `syncWindow` skipping a nil `a.waiting` |

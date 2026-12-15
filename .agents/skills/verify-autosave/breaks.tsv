@@ -3,7 +3,11 @@ failures-forgotten	internal/ui/io.go	s/\t\t\t\ta\.autoSaveFailed\.Store\(name, s
 failures-kept	internal/ui/io.go	s/if _, ok := waiting\[key\.\(string\)\]; !ok \{/if _, ok := waiting[key.(string)]; !ok \&\& false {/	AutoSaveEachWaitingFile	--only AutoSaveEachWaitingFile
 no-pending	internal/ui/io.go	s/\t\tgutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)\n//	PendingRetried	--only PendingRetried
 dir-logged-always	internal/ui/io.go	s/if a\.autoSaveDirBad != dir \{/if true {/	DirBadLoggedOnce	--only DirBadLoggedOnce
+dir-not-logged	internal/ui/io.go	s/\tslog\.Error\("taildrop auto-save directory unavailable", "dir", dir, "err", err\)\n//	DirBadLoggedOnce	--only DirBadLoggedOnce
 dir-ignored	internal/ui/io.go	s/if err := autosave\.DirOK\(dir\); err != nil \{/if err := autosave.DirOK(dir); err != nil \&\& false {/	DirMissingSavesNothing	--only DirMissingSavesNothing
 model-open-unchecked	internal/tsutil/files.go	s/(func \(f \*Files\) Open\(ctx context\.Context, profile ipn\.ProfileID, name string\) \(io\.ReadCloser, int64, error\) \{\n)\tif err := checkProfile\(ctx, profile\); err != nil \{\n\t\treturn nil, 0, err\n\t\}\n/$1/	NoWrongSave	--run autosave
 model-delete-unchecked	internal/tsutil/files.go	s/(\tdefer f\.Refresh\(\)\n)\tif err := checkProfile\(ctx, profile\); err != nil \{\n\t\treturn err\n\t\}\n/$1/	NoUncheckedWrongDelete	--run autosave
+delete-skips-profile	internal/tsutil/files.go	s/(\tdefer f\.Refresh\(\)\n)\tif err := checkProfile\(ctx, profile\); err != nil \{\n\t\treturn err\n\t\}\n/$1/	PendingKeptOnSwitch	--only PendingKeptOnSwitch
+delete-unchecked-wrong	internal/tsutil/files.go	s/(\tdefer f\.Refresh\(\)\n)\tif err := checkProfile\(ctx, profile\); err != nil \{\n\t\treturn err\n\t\}\n/$1/	PendingNotWrong	--only PendingNotWrong
+model-save-skips-delete	internal/tsutil/files.go	s/return deleteWaitingFile\(ctx, name\)/return nil/	SavedFilesCleared	--only SavedFilesCleared --run autosave
 model-autosave-on-main	internal/ui/io.go	s/\tgo func\(name, dest string\) \{/\tfunc(name, dest string) {/	FileOpsOffMainThread	--run autosave

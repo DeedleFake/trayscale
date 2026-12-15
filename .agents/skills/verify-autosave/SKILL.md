@@ -42,9 +42,9 @@ From the harness:
 | `PendingKeptOnSwitch` | A save whose delete lands after a switch still wrote the file, and leaves it waiting in its own profile for a pending delete. | The saved file is lost or deleted from the wrong account. |
 | `PendingRetried` | When the profile of a pending delete comes back with that file still waiting, the retry deletes it. | The saved file stays waiting, and auto-save saves it a second time. |
 | `PendingDeletesOnlySaved` | A pending-delete retry only deletes the arrival that was saved. | See Findings. |
-| `PendingNotWrong` | A retry deletes only the pending file in its own profile. | Another file is deleted. |
+| `PendingNotWrong` | Every delete the harness records names the list's profile, including a save whose delete skipped its profile check. | Another profile's file is deleted. |
 | `DirMissingSavesNothing` | With the auto-save folder missing, a list reads, writes, and deletes nothing, other than a pending delete. | Files are deleted without being saved, or reads fail into `autoSaveFailed`. |
-| `DirBadLoggedOnce` | A missing folder is logged once each time it goes missing. | The log fills with the same error on every poll. |
+| `DirBadLoggedOnce` | A missing folder is logged on the first list pushed while it is missing, and again only after a list is pushed with the folder present. | The log fills with the same error on every poll, or a missing folder is never logged. |
 
 ## Read the result
 
@@ -74,12 +74,16 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `failures-kept` | `autoSaveFailed` keeps names that left the list | `AutoSaveEachWaitingFile` |
 | `no-pending` | `deleteSaved` doesn't add the file to `a.pending` | `PendingRetried` |
 | `dir-logged-always` | the missing folder is logged on every list | `DirBadLoggedOnce` |
+| `dir-not-logged` | a missing folder sets `autoSaveDirBad` and writes no error | `DirBadLoggedOnce` |
 | `dir-ignored` | `maybeAutoSaveFiles` saves without `autosave.DirOK` | `DirMissingSavesNothing` |
 | `model-open-unchecked` | `Files.Open` doesn't check the profile before reading | `NoWrongSave` |
 | `model-delete-unchecked` | `Files.Delete` doesn't check the profile | `NoUncheckedWrongDelete` |
+| `delete-skips-profile` | `Files.Delete` doesn't check the profile | `PendingKeptOnSwitch` |
+| `delete-unchecked-wrong` | `Files.Delete` doesn't check the profile | `PendingNotWrong` |
+| `model-save-skips-delete` | `Files.Delete` returns without `deleteWaitingFile` | `SavedFilesCleared` |
 | `model-autosave-on-main` | `maybeAutoSaveFiles` runs `saveFile` on the main thread | `FileOpsOffMainThread` |
 
-`NoWrongDelete` has no break test of its own. It fails on the current code in every run with a switch (see `MODEL.md`), and holds trivially without one, so `NoUncheckedWrongDelete` is the half a broken check can make fail. `SavedFilesCleared` has no model break test either: a deferred delete needs a switch away and back, which only the `returns` run allows, and there the property already fails on the current code (see `MODEL.md`). With one switch the deferral never happens, so removing it fails nothing. The harness break `no-pending` covers the same `a.pending.add` call through `PendingRetried`.
+`NoWrongDelete` has no break test of its own. It fails on the current code in every run with a switch (see `MODEL.md`), and holds trivially without one, so `NoUncheckedWrongDelete` is the half a broken check can make fail. `SavedFilesCleared` fails on the current code in `returns`. `model-save-skips-delete` checks it on `autosave`, where the unmutated model holds, by dropping `deleteWaitingFile`. That break does not catch a pending add that is queued only after `Refresh` has pushed the list and the main thread has applied it. The failed profile check still does that `Refresh` and the `a.pending.add` idle in one step, so removing `a.pending.add` on a run the model already fails does not show that path. The harness break `no-pending` covers the same `a.pending.add` call through `PendingRetried`.
 
 ## Findings
 

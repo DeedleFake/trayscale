@@ -7,7 +7,7 @@ description: Check Trayscale's GApplication::open file-send workflow, onAppOpen 
 
 Opening files with Trayscale, from a file manager or the command line, emits `GApplication::open`. `fileArray` takes a reference to each `GFile`, and `onAppOpen` hands them to `openFiles`, which waits on a goroutine for up to 30 seconds for `Bus.Online` to return a status. If the wait fails, it releases the files and tells the user. Otherwise `showSendFiles` shows a Select dialog of the peers that take files. Select pushes each file to the chosen peer on its own goroutine through `pushFile`, which counts itself in the work spinner with `spin` and `stopSpin`, and a waiter releases the files on the main thread once every push is done. Cancel releases them at once.
 
-The harness in `harness/fv_open_test.go` calls the real `openFiles` with a wait it controls in place of `Bus.Online`, finds the dialog among GTK's toplevels, selects a row and clicks Select or Cancel as the user does, and holds each push at a fake LocalAPI until a step lets it finish. `harness/pkg/internal/tsutil/fv_socket.go` points `tsutil`'s LocalAPI client at that socket. It counts each file's finalization with `track`, so a released file is one whose last reference is gone. TLA+ isn't needed: the goroutines meet only through `IdleAdd` and the `WaitGroup`, and each step lets them run until the main loop is idle.
+The harness in `harness/fv_open_test.go` calls `fileArray` on a C array of the opened `GFile`s, the way the `ConnectOpen` handler does, drops the caller's references, then calls the real `openFiles` with a wait it controls in place of `Bus.Online`. It finds the dialog among GTK's toplevels, selects a row and clicks Select or Cancel as the user does, and holds each push at a fake LocalAPI until a step lets it finish. `harness/pkg/internal/tsutil/fv_socket.go` points `tsutil`'s LocalAPI client at that socket. It counts each file's finalization with `track`, so a released file is one whose last reference is gone. TLA+ isn't needed: the goroutines meet only through `IdleAdd` and the `WaitGroup`, and each step lets them run until the main loop is idle.
 
 ## Run it
 
@@ -56,6 +56,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `give-up-keeps-files` | `openFiles` doesn't release the files when the wait fails | `GiveUpReleasesFiles` |
 | `release-before-pushes` | `showSendFiles` releases the files without waiting for the pushes | `FilesHeldWhilePushing` |
 | `never-release` | the waiter never releases the files | `FilesReleasedWhenDone` |
+| `filearray-no-ref` | `fileArray` does not take a reference, so the caller's release frees the files | `crash` |
 | `no-stop-spin` | `pushFile` doesn't call `stopSpin` | `SpinnerCountsPushes` |
 | `first-file-only` | `showSendFiles` pushes only the first file | `PushesGoToChosenPeer` |
 

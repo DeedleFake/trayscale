@@ -175,6 +175,7 @@ flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor internal/ui/io.go 'r, size, err := a\.files\.Open\(ctx, profile, file\.Name\)')")"
 flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
+flag DeleteDropsFile "$(anchor $FILES 'return deleteWaitingFile\(ctx, name\)')"
 flag SaveDefersDelete "$(all \
   "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)')" \
   "$(anchor internal/ui/io.go 'func \(a \*App\) saveFile\('"$FUNC_BODY"'err = a\.deleteSaved\(ctx, profile, file\)')")"
@@ -199,6 +200,9 @@ flag TraySwitchFailureNotifies "$(anchor $APP "$TRAY_SWITCH"'err := a\.profiles\
 flag DropDownSwitchOffMain "$(anchor $WIN "$DROPDOWN"'go func\(\) \{(?:(?!\n\t\}\)\n).)*?app\.profiles\.Switch\(')"
 flag DeleteOffMain "$(anchor $SELF 'if accept \{\s*go func\(\) \{(?:(?!\n\t\t\}\)\n).)*?a\.files\.Delete\(')"
 flag SelfPageFillsFiles "$(anchor $SELF 'func \(page \*SelfPage\) init\('"$FUNC_BODY"'page\.fileModel\.Set\(a\.waiting\.Files\)\s*page\.fileProf = a\.waiting\.Profile')"
+flag RowsUseListProfile "$(all \
+  "$(anchor $SELF 'page\.fileModel\.Set\(a\.waiting\.Files\)\s*page\.fileProf = a\.waiting\.Profile')" \
+  "$(anchor $SELF 'page\.fileModel\.Set\(status\.Files\)\s*page\.fileProf = status\.Profile')")"
 flag NoticesFromArrivals "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?for _, file := range status\.Files \{\s*if slices\.Contains\(status\.Arrived, file\.Name\) \{\s*body := ')"
 flag HoldGatesFiles "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?if a\.win != nil && !a\.hold\.active\(\) \{\s*a\.win\.Update\(status\)')"
 flag HoldReplaysFiles "$(all \

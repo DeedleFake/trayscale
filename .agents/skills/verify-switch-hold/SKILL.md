@@ -70,10 +70,13 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `start-every-offer` | `offer` reports a start for every held status | `StartOncePerHold` |
 | `hold-without-want-running` | `switching` ignores `WantRunning` | `HoldOnlySwitching` |
 | `expire-keeps-hold` | `expire` returns the held status without clearing it | `ActiveMatchesHold` |
+| `expire-returns-nil` | `expire` clears the hold and returns nil | `ExpireShowsLatest` |
 | `never-hold` | `App.update` offers every status as if offline | `SwitchStaysConnected` |
 | `hold-never-reenables` | `App.update` doesn't call `setSwitching(false)` when a hold ends on a new status | `HoldEnds` |
 | `actions-ignore-hold` | `syncActions` enables actions whenever online, even during a hold | `HeldStateDisabled` |
 | `model-sync-skips-empty` | `syncWindow` doesn't clear the self page's files when `a.waiting` is nil | `NoStaleRowsWithoutList` |
+| `model-rows-drop-profile` | `UpdateFiles` doesn't set `fileProf` from the list | `NoStaleFilesShown` |
+| `model-init-drops-profile` | `SelfPage.init` doesn't set `fileProf` from `a.waiting` | `NoStaleFilesAfterHold` |
 
 ## Findings
 

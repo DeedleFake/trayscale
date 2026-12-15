@@ -12,11 +12,17 @@ ROOT=$(git rev-parse --show-toplevel)
 HARNESS=(TestFVAutoSave AutoSaveEachWaitingFile FailureScopedToProfile FailedSaveNotRetried PendingKeptOnSwitch PendingRetried PendingNotWrong PendingDeletesOnlySaved DirMissingSavesNothing DirBadLoggedOnce)
 only= args=("$@")
 [[ ${1:-} == --only ]] && only=${2:-}
-status=0
+status=0 ran=0
 if [[ -z $only || " ${HARNESS[*]:1} " != *" $only "* ]]; then
+  ran=1
   ( SKILL=verify-autosave; source "$ROOT/.agents/fv/profiles-and-files/check.sh" "${args[@]}"; pf_main ) || status=$?
 fi
 if [[ -z $only || " ${HARNESS[*]:1} " == *" $only "* ]] && [[ " ${args[*]} " != *" --run "* ]]; then
+  ran=1
   FV_GTK=1 FV_MAX_DEPTH=${MAX_DEPTH:-5} "$ROOT/.agents/fv/fv-harness" verify-autosave internal/ui "${HARNESS[0]}" ${only:+--only "$only"} || { s=$?; (( s > status )) && status=$s; }
+fi
+if (( ran == 0 )); then
+  echo "error: --only and --run select nothing to check" >&2
+  exit 1
 fi
 exit $status

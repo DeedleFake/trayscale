@@ -47,6 +47,7 @@ CONSTANTS
   DropDownSwitchOffMain,   \* win: the drop-down's selected-item handler calls Switch in a goroutine
   DeleteOffMain,           \* self: the delete confirmation calls a.files.Delete in a goroutine
   SelfPageFillsFiles,      \* self: SelfPage.init fills fileModel from a.waiting
+  RowsUseListProfile,      \* self: init and UpdateFiles set fileProf from that list's profile
   NoticesFromArrivals,     \* app: a New Incoming File notification names only a file in FileStatus.Arrived
   HoldGatesFiles,          \* app: a FileStatus doesn't reach the window during a hold
   HoldReplaysFiles,        \* app: a hold's end shows a.waiting in the window
@@ -63,10 +64,12 @@ CONSTANTS
   SeenAcrossReset,         \* files: push compares the first list after a reset with r.seen[profile]
   OpenChecksProfile,       \* files: Files.Open checks the profile before and after opening
   DeleteChecksProfile,     \* files: Files.Delete checks the profile before deleting
+  DeleteDropsFile,         \* files: Files.Delete then calls deleteWaitingFile
   SaveDefersDelete,        \* io: deleteSaved adds the file to a.pending when the profile changed
   RetriesPending           \* app, io: App.update's FileStatus case calls retryPendingDeletes
 
 Profiles == {"A", "B"}
+OtherProf(p) == IF p = "A" THEN "B" ELSE "A"
 Files == {"f1", "f2"}
 
 NoGen == [f \in Files |-> 0]
@@ -181,9 +184,13 @@ KickF == IF Part = "files" /\ (RefreshBuffered \/ fPhase \in {"off", "list", "wa
 BusSelects == pending = "none" \/ hold > 0
 
 \* The profiles Part leaves the self page out.
+\* fileProf is the list's profile (SelfPage.init and UpdateFiles). Without
+\* that assignment the rows are treated as the other profile's, so a page
+\* can show a profile that is not current even when nobody switched.
+ListRows(fs) == IF RowsUseListProfile THEN fs ELSE [fs EXCEPT !.rp = OtherProf(cur)]
 SelfInit == IF Part # "files" THEN NoFiles
             ELSE IF SelfPageFillsFiles /\ waiting.ok
-            THEN [waiting EXCEPT !.ok = TRUE]   \* SelfPage.init
+            THEN ListRows([waiting EXCEPT !.ok = TRUE])   \* SelfPage.init
             ELSE [NoFiles EXCEPT !.ok = TRUE]
 
 Init ==
@@ -558,12 +565,16 @@ FileOpEffects(op) ==
                              ELSE mainQ
          /\ UNCHANGED <<files, wrongDelete, fileGhosts, fDirty>>
     [] op.ph = "del" ->
-         \* deleteWaitingFile, then the deferred Refresh.
+         \* deleteWaitingFile, then the deferred Refresh. Without the
+         \* deleteWaitingFile call the name stays waiting and the save
+         \* is still owed a delete.
          /\ wrongDelete' = (wrongDelete \/ (op.rp # cur /\ op.f \in files[cur]))
          /\ unchecked' = (unchecked \/ (op.rp # cur /\ op.f \in files[cur] /\ op.ck # op.p))
-         /\ files' = [files EXCEPT ![cur] = @ \ {op.f}]
-         /\ saved' = saved \ {[p |-> cur, f |-> op.f]}
-         /\ fDirty' = (fDirty \/ op.f \in files[cur])
+         /\ IF DeleteDropsFile
+            THEN /\ files' = [files EXCEPT ![cur] = @ \ {op.f}]
+                 /\ saved' = saved \ {[p |-> cur, f |-> op.f]}
+                 /\ fDirty' = (fDirty \/ op.f \in files[cur])
+            ELSE UNCHANGED <<files, saved, fDirty>>
          /\ fRef' = IF DeleteRefreshes THEN KickF ELSE fRef
          /\ UNCHANGED <<mainQ, wrongSave>>
 
@@ -704,7 +715,7 @@ ApplyFiles(m) ==
   /\ told' = [told EXCEPT ![m.rp] = [f \in Files |-> IF f \in new /\ credit(f) > @[f] THEN credit(f) ELSE @[f]]]
   /\ waiting' = [ok |-> TRUE, p |-> m.p, rp |-> m.rp, fs |-> m.fs, gen |-> m.gen]
   /\ pend' = kept \cup {[p |-> m.p, f |-> f] : f \in retry \cap saving}
-  /\ selfPage' = IF selfPage.ok /\ (heldSt = "none" \/ ~HoldGatesFiles) THEN waiting' ELSE selfPage
+  /\ selfPage' = IF selfPage.ok /\ (heldSt = "none" \/ ~HoldGatesFiles) THEN ListRows(waiting') ELSE selfPage
   /\ IF toSave # {} /\ ~AutoSaveOffMain
      THEN /\ \E f \in toSave : mainWait' = FileOp("autosave", f, "open")
           /\ ops' = ops \cup {FileOp("retry", f, "chk") : f \in retry \ saving}

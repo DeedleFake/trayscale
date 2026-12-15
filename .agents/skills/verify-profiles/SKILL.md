@@ -65,6 +65,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `retry-forever` | `retryDelay` never stops: `if n < 1 \|\| n > maxRetries` becomes `if n < 1` | `RetriesStop` |
 | `keep-failures` | `fetchLoop` keeps its failure count after a success | `RetryNeedsFailure` |
 | `any-signal-fetches` | `await` counts every signal as one in `mask` | `NoFetchWithoutCause` |
+| `drop-await-signal` | `await` drops `got \|= s.c` on the signal it waited for | `OneFetchPerBatch` |
 | `no-state-trigger` | `profilesTriggers` loses `changeState` | `ProfilesSettle` |
 | `no-dropdown-refresh` | `NewMainWindow` drops `onDropDownPopup(win.ProfileDropDown, app.profiles.Refresh)` | `ProfilesSettle` |
 | `silent-tray-switch` | a failed tray switch logs but sends no `Switch account` notification | `FailedTraySwitchNotifies` |

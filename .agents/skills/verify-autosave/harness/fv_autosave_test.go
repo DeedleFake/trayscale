@@ -51,7 +51,14 @@ type fvTailscaled struct {
 	switchArmed bool
 	afterGet    int // profile checks since a read while switchArmed
 	gets        map[ipn.ProfileID]int
-	deletes     []string // "profile/name" for each delete, by the profile current at the time
+	deletes     []string // "profile/name", or "unchecked/name" when Delete skipped its profile check
+	// seenRead is a waiting-file GET. readOK means that GET returned
+	// the file. checksSinceRead counts current-profile GETs after it.
+	// A save's Delete is the second of those. One check after a
+	// successful read means Delete skipped its own check.
+	seenRead        bool
+	readOK          bool
+	checksSinceRead int
 }
 
 func (ts *fvTailscaled) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +76,7 @@ func (ts *fvTailscaled) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ts.switchArmed, ts.afterGet = false, 0
 			}
 		}
+		ts.checksSinceRead++
 		json.NewEncoder(w).Encode(ipn.LoginProfile{ID: ts.current})
 	case strings.HasPrefix(path, "/localapi/v0/files/"):
 		name := strings.TrimPrefix(path, "/localapi/v0/files/")
@@ -79,6 +87,9 @@ func (ts *fvTailscaled) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.Method {
 		case "GET":
+			ts.seenRead = true
+			ts.readOK = !ts.failGet
+			ts.checksSinceRead = 0
 			ts.gets[ts.current]++
 			if ts.failGet {
 				http.Error(w, "fv: read failed", http.StatusInternalServerError)
@@ -90,8 +101,18 @@ func (ts *fvTailscaled) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 			w.Write([]byte(strings.Repeat("x", int(size))))
 		case "DELETE":
-			ts.deletes = append(ts.deletes, string(ts.current)+"/x")
+			// Open's check after a successful read, then Delete's
+			// check, is two profile GETs. One means Delete skipped
+			// its check and the name was removed from whatever
+			// profile was current.
+			skipped := ts.seenRead && ts.readOK && ts.checksSinceRead < 2
+			label := string(ts.current) + "/x"
+			if skipped {
+				label = "unchecked/x"
+			}
+			ts.deletes = append(ts.deletes, label)
 			ts.waiting[ts.current] = 0
+			ts.seenRead, ts.readOK, ts.checksSinceRead = false, false, 0
 			w.WriteHeader(http.StatusNoContent)
 		}
 	default:
@@ -137,6 +158,8 @@ type fvSaveWorld struct {
 	pending   map[ipn.ProfileID]int  // the arrival of x in each profile whose save left its delete for later, or 0
 	gen       map[ipn.ProfileID]int  // arrivals of x in each profile
 	badSpells int                    // times the folder went missing
+	logsOwed  int                    // pushes that should have logged a missing folder
+	loggedBad bool                   // a push already logged this bad path
 }
 
 var fvSaveOps = []string{
@@ -248,8 +271,8 @@ func (w *fvSaveWorld) step(op string, seq []string) {
 		w.push(trace)
 	}
 	w.settle(seq)
-	p.check("DirBadLoggedOnce", int(w.logs.dirBad.Load()) <= w.badSpells,
-		"the missing folder was logged %d times over %d spells\n%v", w.logs.dirBad.Load(), w.badSpells, trace)
+	p.check("DirBadLoggedOnce", int(w.logs.dirBad.Load()) == w.logsOwed,
+		"the missing folder was logged %d times over %d spells; %d pushes should have logged it\n%v", w.logs.dirBad.Load(), w.badSpells, w.logsOwed, trace)
 }
 
 func (w *fvSaveWorld) push(trace string) {
@@ -268,6 +291,16 @@ func (w *fvSaveWorld) push(trace string) {
 		return
 	}
 	w.moves = moves
+	// maybeAutoSaveFiles logs a missing folder once, until a later
+	// push sees the folder present and clears autoSaveDirBad.
+	if !w.dirOK {
+		if !w.loggedBad {
+			w.loggedBad = true
+			w.logsOwed++
+		}
+	} else {
+		w.loggedBad = false
+	}
 	if size == 0 {
 		// A failure is forgotten once the file leaves the list, so a
 		// later file of that name is tried.
@@ -284,6 +317,8 @@ func (w *fvSaveWorld) push(trace string) {
 	nowCur := ts.current
 	ts.mu.Unlock()
 	wrote := w.saved() > savedBefore
+	p.check("PendingNotWrong", !slices.ContainsFunc(newDeletes, func(d string) bool { return d != string(prof)+"/x" }),
+		"a delete was recorded as %v, not %v/x\n%v", newDeletes, prof, trace)
 
 	if size == 0 {
 		// take forgets a pending delete whose file is gone.
@@ -325,8 +360,6 @@ func (w *fvSaveWorld) push(trace string) {
 			"%v's list came back with x, which a save left for later, and x is still waiting = %v\n%v", prof, left != 0, trace)
 		p.check("PendingDeletesOnlySaved", w.gen[prof] == pendGen || !slices.Contains(newDeletes, string(prof)+"/x"),
 			"the retry deleted arrival %d of x from %v, but the save was of arrival %d, so a file nobody saved is gone\n%v", w.gen[prof], prof, pendGen, trace)
-		p.check("PendingNotWrong", !slices.ContainsFunc(newDeletes, func(d string) bool { return d != string(prof)+"/x" }),
-			"the retry deleted %v, not %v/x\n%v", newDeletes, prof, trace)
 		delete(w.pending, prof)
 	}
 }

@@ -1,12 +1,12 @@
 package ui
 
 // Explores every sequence of steps in the GApplication::open workflow up
-// to the bound against the real App.openFiles and showSendFiles: files
-// opened with Trayscale, the wait for an online status returning or
-// timing out, the user picking a peer and answering the send dialog,
-// and each file push finishing at a fake LocalAPI. After each step the
-// harness runs the main loop until it is idle. Run by
-// .agents/skills/verify-open-files/scripts/check-open-files.
+// to the bound against the real fileArray, App.openFiles, and
+// showSendFiles: files opened with Trayscale, the wait for an online
+// status returning or timing out, the user picking a peer and answering
+// the send dialog, and each file push finishing at a fake LocalAPI.
+// After each step the harness runs the main loop until it is idle. Run
+// by .agents/skills/verify-open-files/scripts/check-open-files.
 
 import (
 	"context"
@@ -22,6 +22,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/gio"
@@ -243,7 +244,7 @@ func (w *fvOpenWorld) step(op string, seq []string) {
 		if strings.Contains(op, "two") {
 			n = 2
 		}
-		var files []*gio.FileBase
+		var raw []*gio.FileBase
 		for i := range n {
 			name := "file" + strconv.Itoa(i)
 			path := filepath.Join(w.dir, name)
@@ -252,15 +253,17 @@ func (w *fvOpenWorld) step(op string, seq []string) {
 			}
 			f := gio.FileNewForPath(path)
 			track(w.finalized, f)
-			files = append(files, f)
+			raw = append(raw, f)
 			w.files = append(w.files, name)
 		}
 		timeout, cancel := context.WithCancel(fvOpenCtx)
 		w.timeout = cancel
 		w.statuses = make(chan *tsutil.IPNStatus, 1)
+		// ConnectOpen's handler calls fileArray, which takes a
+		// reference, and GTK then releases the files it passed in.
 		// onAppOpen passes Bus.Online, which returns a status once
 		// one is online, or the wait's error.
-		a.openFiles(fvOpenCtx, files, func(wait context.Context) (*tsutil.IPNStatus, error) {
+		a.openFiles(fvOpenCtx, fvOpenedFiles(raw), func(wait context.Context) (*tsutil.IPNStatus, error) {
 			select {
 			case s := <-w.statuses:
 				return s, nil
@@ -391,6 +394,20 @@ func (w *fvOpenWorld) done() {
 	}
 	w.srv.reset()
 	fvOpenPump(func() bool { return *w.finalized == len(w.files) && w.a.spinnum == 0 && fvSendDialog() == nil })
+}
+
+// fvOpenedFiles is the GApplication::open handler: fileArray copies the
+// C array and takes a reference, then the caller releases its own.
+func fvOpenedFiles(raw []*gio.FileBase) []*gio.FileBase {
+	ptrs := make([]uintptr, len(raw))
+	for i, f := range raw {
+		ptrs[i] = f.GoPointer()
+	}
+	opened := fileArray(uintptr(unsafe.Pointer(&ptrs[0])), int32(len(ptrs)))
+	for _, f := range raw {
+		gutil.Obj(f).Unref()
+	}
+	return opened
 }
 
 var (

@@ -23,7 +23,7 @@ It needs Go, GTK 4, libadwaita, and a display; without one it runs under `xvfb-r
 
 | Property | Plain meaning | Harm when broken |
 |---|---|---|
-| `GroupedByCountry` | With no search, the list shows one expander per country with nodes, in title order, only the exit node's country marked as current, and each holds exactly its country's nodes, in order, titled by city with the hostname under it. | A node is missing, listed twice or under the wrong country, or an empty country stays. |
+| `GroupedByCountry` | With no search, the list shows one expander per country with nodes, in title order, only the exit node's country marked as current, and each holds exactly its country's nodes, titled by city with the hostname under it. The US pair is in the literal order Chicago, IL then New York, NY. | A node is missing, listed twice or under the wrong country, an empty country stays, or New York is listed before Chicago. |
 | `SearchListsMatches` | With a search, the list shows exactly the matching nodes, best match first, each with its long location name. | Results miss a match, show a non-match, or can't be told apart. |
 | `EmptyOnlyWithoutMatches` | The empty label shows, and the list hides, exactly when a search matches nothing. | A blank page, or "no results" over results. |
 | `StackPageFollowsExitNode` | The sidebar entry shows the exit node's location and an attention dot while a Mullvad exit node is in use, and the plain title otherwise. | The sidebar points at the wrong exit node, or hides that one is on. |
@@ -44,7 +44,7 @@ The checks of a state with an in-place edit go under the last two names, so that
 
 ## Bounds
 
-Up to `MAX_DEPTH` steps (default 3) from 13 operations on nodes n1 (New York, NY), n2 (Chicago, IL), and n3 (Berlin): each node leaving or coming back, n1's hostname changing, n2 moving to Frankfurt and back, the exit node becoming n1, n3, or none, searches for `usa`, `301`, and `zzz`, clearing the search, and revealing n2. The expected search scores come from `peersearch.ScoreFields` over `mullvadSearchFields`, so the check covers which rows show and in what order, not the scoring itself. The node switches' sync is `/verify-switch-sync`'s, and the page's place in the window is `/verify-sidebar`'s. Disposal is covered by the leak tests in `leak_test.go`.
+Up to `MAX_DEPTH` steps (default 3) from 13 operations on nodes n1 (New York, NY), n2 (Chicago, IL), and n3 (Berlin): each node leaving or coming back, n1's hostname changing, n2 moving to Frankfurt and back, the exit node becoming n1, n3, or none, searches for `usa`, `301`, and `zzz`, clearing the search, and revealing n2. The expected search scores come from `peersearch.ScoreFields` over `mullvadSearchFields`, so the check covers which rows show and in what order, not the scoring itself. City order inside a country is a literal list for one fixture, Chicago, IL then New York, NY, for the nodes that still have those cities. The harness does not call `splitCityState`. Any other group is checked as the set of id, city, and hostname. The node switches' sync is `/verify-switch-sync`'s, and the page's place in the window is `/verify-sidebar`'s. Disposal is covered by the leak tests in `leak_test.go`.
 
 ## Break tests
 

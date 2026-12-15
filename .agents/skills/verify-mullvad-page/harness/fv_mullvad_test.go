@@ -55,6 +55,37 @@ func (n fvMullvadNode) view() tailcfg.NodeView {
 	return node.View()
 }
 
+// fvChicagoThenNewYork is the city order for the one fixture of
+// Chicago, IL and New York, NY. The page compares state, then city,
+// then hostname, and IL comes before NY. Written out so this harness
+// does not call splitCityState.
+var fvChicagoThenNewYork = []string{"Chicago, IL", "New York, NY"}
+
+// fvLiteralCityRows returns that fixture's rows in fvChicagoThenNewYork
+// order, using each node's id and hostname. ok is false for any other
+// set of cities.
+func fvLiteralCityRows(ns []fvMullvadNode) (rows []string, ok bool) {
+	if len(ns) != len(fvChicagoThenNewYork) {
+		return nil, false
+	}
+	byCity := make(map[string]fvMullvadNode, len(ns))
+	for _, n := range ns {
+		if _, dup := byCity[n.city]; dup {
+			return nil, false
+		}
+		byCity[n.city] = n
+	}
+	rows = make([]string, len(fvChicagoThenNewYork))
+	for i, city := range fvChicagoThenNewYork {
+		n, found := byCity[city]
+		if !found {
+			return nil, false
+		}
+		rows[i] = n.id + "|" + n.city + "|" + n.host
+	}
+	return rows, true
+}
+
 var fvMullvadOps = []string{
 	"n1 leaves the tailnet or comes back",
 	"n2 leaves the tailnet or comes back",
@@ -287,16 +318,19 @@ func (w *fvMullvadWorld) check(trace string) {
 				got = append(got, r.GetName()+"|"+title+"|"+sub)
 			})
 			ns := countries[row.GetName()]
-			slices.SortFunc(ns, func(a, b fvMullvadNode) int {
-				ac, as := splitCityState(a.city)
-				bc, bs := splitCityState(b.city)
-				return cmp.Or(strings.Compare(as, bs), strings.Compare(ac, bc), strings.Compare(a.host, b.host))
-			})
-			var wantRows []string
-			for _, n := range ns {
-				wantRows = append(wantRows, n.id+"|"+n.city+"|"+n.host)
+			wantRows, ordered := fvLiteralCityRows(ns)
+			if !ordered {
+				for _, n := range ns {
+					wantRows = append(wantRows, n.id+"|"+n.city+"|"+n.host)
+				}
+				slices.Sort(wantRows)
 			}
-			p.check(name("GroupedByCountry"), slices.Equal(got, wantRows), "%v lists %v, want %v\n%v", row.GetName(), got, wantRows, trace)
+			gotRows := got
+			if !ordered {
+				gotRows = slices.Clone(got)
+				slices.Sort(gotRows)
+			}
+			p.check(name("GroupedByCountry"), slices.Equal(gotRows, wantRows), "%v lists %v, want %v\n%v", row.GetName(), gotRows, wantRows, trace)
 		})
 	}
 

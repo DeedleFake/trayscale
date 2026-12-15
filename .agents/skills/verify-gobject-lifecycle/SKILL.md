@@ -53,14 +53,17 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 
 | Break test | Mutation | Must fail |
 |---|---|---|
-| `new-window-no-ref` | `New` doesn't add a reference to a self-sunk window | crash |
+| `new-window-no-ref` | `New` doesn't add a reference to a self-sunk window | `FinalizedWhenUnowned` |
 | `new-keeps-sink-ref` | `New` keeps `RefSink`'s extra reference | `FinalizedWhenUnowned` |
-| `dispose-not-latched` | `dispose` runs the `Disposer` every time | crash |
+| `new-owns-no-sink` | `New` leaves a floating instance instead of sinking it | `NewOwnsRef` |
+| `dispose-not-latched` | `dispose` runs the `Disposer` every time | `DisposeOnce` |
+| `dispose-parent-first` | `dispose` runs the parent dispose before the `Disposer` | `ChildrenAliveInDispose` |
+| `finalize-leaks-map` | `finalize` leaves the instance in the map | `InstancesFreed` |
 | `finalize-keeps-instance` | `finalize` leaves the instance in the map | `FinalizedWhenUnowned` |
 | `init-no-bind` | `init` doesn't fill the child fields | `TemplateBound` |
 | `lookup-wrong-class` | `Lookup` gives a value for any object | `LookupFindsLive` |
 
-`new-window-no-ref` frees the window on destroy while the caller still holds it, and `dispose-not-latched` runs `Dispose` a second time on a freed `GtkLabel`, so both crash before a property can be checked.
+`new-window-no-ref` finalizes the window when it is destroyed while the caller still holds it, so `FinalizedWhenUnowned` fails. `dispose-not-latched` runs `Dispose` again when the caller drops the row, so `DisposeOnce` fails.
 
 ## Findings
 
@@ -68,7 +71,7 @@ None.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `a49ed4b`
 
 Move the sync commit only after you confirm, at the new commit, that the harness still describes the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

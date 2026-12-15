@@ -1,7 +1,10 @@
 # NAME	FILE	PERL	PROPERTY	CHECK ARGS
-new-window-no-ref	internal/gobj/gobj.go	s/\t\to\.Ref\(\)\n//	crash	--only FinalizedWhenUnowned
+new-window-no-ref	internal/gobj/gobj.go	s/\t\to\.Ref\(\)\n//	FinalizedWhenUnowned	--only FinalizedWhenUnowned
 new-keeps-sink-ref	internal/gobj/gobj.go	s/o\.RefSink\(\)\.Unref\(\)/o.RefSink()/	FinalizedWhenUnowned	--only FinalizedWhenUnowned
-dispose-not-latched	internal/gobj/gobj.go	s/first := inst != nil && !inst\.disposed/first := inst != nil/	crash	--only DisposeOnce
+dispose-not-latched	internal/gobj/gobj.go	s/first := inst != nil && !inst\.disposed/first := inst != nil/	DisposeOnce	--only DisposeOnce
 finalize-keeps-instance	internal/gobj/gobj.go	s/\tdelete\(c\.instances, o\.GoPointer\(\)\)\n//	FinalizedWhenUnowned	--only FinalizedWhenUnowned
 init-no-bind	internal/gobj/gobj.go	s/\t\tfv\.Set\(nv\)\n//	TemplateBound	--only TemplateBound
 lookup-wrong-class	internal/gobj/gobj.go	s/return c\.\(\*Class\[T\]\)\.lookup\(obj\.GoPointer\(\)\)/v, ok := c.(*Class[T]).lookup(obj.GoPointer()); if !ok { return new(T), true }; return v, ok/	LookupFindsLive	--only LookupFindsLive
+new-owns-no-sink	internal/gobj/gobj.go	s/o\.RefSink\(\)\.Unref\(\)/_ = o/	NewOwnsRef	--only NewOwnsRef
+dispose-parent-first	internal/gobj/gobj.go	s/(\t\tif d, ok := any\(inst\.v\)\.\(Disposer\); ok \{\n)(\t\t\td\.Dispose\(\)\n)(\t\t\}\n\t\}\n\t\/\/ No gtk_widget_dispose_template: it would unparent and free a\n\t\/\/ child that a parent such as AdwBin still points to\. GtkWidget's\n\t\/\/ own dispose drops the template's references after the parent\n\t\/\/ class has released its children\.\n)\tc\.parent\.GetDispose\(\)\(o\)\n/${1}\t\t\tc.parent.GetDispose()(o)\n${2}${3}/	ChildrenAliveInDispose	--only ChildrenAliveInDispose
+finalize-leaks-map	internal/gobj/gobj.go	s/\tdelete\(c\.instances, o\.GoPointer\(\)\)\n//	InstancesFreed	--only InstancesFreed

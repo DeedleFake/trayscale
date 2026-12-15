@@ -54,9 +54,9 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | Break test | Mutation | Must fail |
 |---|---|---|
 | `release-keeps-afterfunc-ref` | `release` doesn't drop the `AfterFunc`'s reference when `stop` succeeds | `RefsReleased` |
-| `afterfunc-no-ref` | `Cancellable` doesn't take the `AfterFunc`'s reference | crash |
+| `afterfunc-no-ref` | `Cancellable` doesn't take the `AfterFunc`'s reference | `NoOverRelease` |
 | `afterfunc-no-cancel` | the `AfterFunc` doesn't call `Cancel` | `CancelReachesGIO` |
-| `release-ignores-stop` | `release` drops both references even when the `AfterFunc` ran | crash |
+| `release-ignores-stop` | `release` drops both references even when the `AfterFunc` ran | `NoOverRelease` |
 | `release-no-stop` | `release` doesn't call `stop` | `ReleaseStopsCancel` |
 | `reader-close-keeps-stream` | `StreamReader.Close` doesn't clear its stream | `NoOverRelease` |
 | `reader-close-not-idempotent` | `StreamReader.Close` doesn't return early once closed | crash |
@@ -65,7 +65,7 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `open-dir-as-file` | `file.init` treats a directory as a file and a file as a directory | `OpenWhileLive` |
 | `closed-file-reads-eof` | a closed `file`'s `Read` returns `io.EOF` | `ClosedFileRefuses` |
 
-The crash breaks over-release a `GCancellable` that the directory goroutine or `gioFS.Open` uses, which the harness doesn't watch, so the process crashes before the property can be checked.
+`afterfunc-no-ref` drops the cancellable once too often as soon as `release` runs, and `release-ignores-stop` does it after the context is cancelled. Both fail `NoOverRelease`. `reader-close-not-idempotent` closes a nil stream and crashes.
 
 ## Findings
 
@@ -73,7 +73,7 @@ None.
 
 ## Keep it in step
 
-Sync commit: `9519976`
+Sync commit: `a49ed4b`
 
 Move the sync commit only after you confirm, at the new commit, that the harness still describes the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

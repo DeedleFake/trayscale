@@ -43,8 +43,11 @@ KNOWN_FINDINGS=(
 )
 
 ONLY=
+AUX_ONLY=0
 if [[ ${1:-} == --only ]]; then
-  ONLY=${2:?usage: check-profiles-and-files [--only PROPERTY]}
+  ONLY=${2:?usage: check-profiles-and-files [--aux-only] [--only PROPERTY]}
+elif [[ ${1:-} == --aux-only ]]; then
+  AUX_ONLY=1
 fi
 
 ROOT=$(git rev-parse --show-toplevel)
@@ -170,13 +173,36 @@ flag SaveOffMain "$(anchor $SELF 'go func\(\) \{\s*err := a\.saveFile\(context\.
 flag AutoSaveOffMain "$(anchor $IO 'go func\(name, dest string\) \{(?:(?!\n\t\}\)\n).)*?err := a\.saveFile\(context\.Background\(\), profile, waiting\[name\], f\)')"
 flag SyncShowsEmptyWaiting "$(anchor $APP 'func \(a \*App\) syncWindow\(\) \{'"$FUNC_BODY"'if a\.waiting != nil \{\s*a\.win\.Update\(a\.waiting\)\s*\} else \{\s*a\.win\.Update\(&tsutil\.FileStatus')"
 
+# Companion ProfilesFilesAux.tla code facts (backoff, switchHold, ProfileDropDown)
+AUX_FLAG_NAMES=()
+aux_flag() { AUX_FLAG_NAMES+=("$1"); printf -v "AUX_$1" %s "$2"; }
+aux_flag RetryStopsAtMax "$(anchor $SRC 'func retryDelay\(n int\) \(time\.Duration, bool\) \{\s*if n < 1 \|\| n > maxRetries \{\s*return 0, false')"
+aux_flag SuccessResetsFailures "$(all \
+  "$(anchor $SRC 'func fetchLoop\('"$FUNC_BODY"'\} else \{\s*failures = 0')" \
+  "$(anchor $FILES 'case res\.err == nil:\s*r\.failures = 0')")"
+aux_flag AwaitIgnoresNonMask "$(anchor $SRC 'for got&mask == 0 \{')"
+aux_flag NoTaildropStopsPolling "$(anchor $FILES 'case isNoTaildrop\(res\.err\):(?:\s*\/\/[^\n]*)*\s*r\.failures = 0\s*r\.push\("", nil\)')"
+aux_flag HoldChecksWantRunning "$(anchor $HOLD 'func switching\(s \*tsutil\.IPNStatus\) bool \{\s*return \(s\.State == ipn\.NoState \|\| s\.State == ipn\.Starting\) && s\.Prefs\.WantRunning\(\)')"
+aux_flag HoldStartsOnce "$(anchor $HOLD 'start = h\.held == nil\s*if start \{\s*h\.gen\+\+')"
+aux_flag ExpireChecksGen "$(anchor $HOLD 'if s == nil \|\| gen != h\.gen \{\s*return nil')"
+aux_flag ExpireClearsHeld "$(anchor $HOLD 'h\.held = nil\s*return s')"
+aux_flag UpdatingGuardActive "$(all \
+  "$(anchor $WIN 'if win\.updatingProfiles \{\s*return')" \
+  "$(anchor $WIN 'win\.updatingProfiles = true\s*defer func\(\) \{ win\.updatingProfiles = false \}\(\)')")"
+aux_flag SkipsCurrentProfile "$(anchor $WIN 'if profile\.ID == win\.activeProfileID \{\s*return')"
+aux_flag LookupByProfileID "$(anchor $WIN 'return p\.ID == ')"
+aux_flag PrivateMatchesMaskedName "$(anchor $WIN 'profileIndex, ok := listmodels\.Index[^\n]*\n\s*return obj\.GetString\(\) == (?:name|masked|displayName)')"
+
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
   v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
 done
+for k in "${AUX_FLAG_NAMES[@]}"; do
+  v="AUX_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$SKILL_DIR/model/ProfilesAndFiles.tla" "$OUT/"
+cp "$SKILL_DIR/model/ProfilesAndFiles.tla" "$SKILL_DIR/model/ProfilesFilesAux.tla" "$OUT/"
 
 run_spec() { local r; for r in "${RUNS[@]}"; do [[ ${r%%:*} == "$1" ]] && { echo "$r"; return; }; done; die "unknown run $1"; }
 
@@ -202,6 +228,25 @@ write_cfg() {
   } >"$OUT/$name.cfg"
 }
 
+write_aux_cfg() {
+  local name=$1 part=$2 maxops=$3 overrides=$4 kv k v; shift 4
+  local -A c
+  for k in "${AUX_FLAG_NAMES[@]}"; do v="AUX_$k"; c[$k]=${!v}; done
+  IFS=, read -ra kvs <<<"$overrides"
+  for kv in "${kvs[@]}"; do [[ -n $kv ]] && c[${kv%%=*}]=${kv#*=}; done
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  Part = \"$part\""
+    echo "  MaxOps = $maxops"
+    for k in "${AUX_FLAG_NAMES[@]}"; do
+      echo "  $k = ${c[$k]}"
+    done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
 # run NAME RUN OVERRIDES INVARIANTS...: prints the violated invariant,
 # "none", or "tool-error".
 run() {
@@ -219,11 +264,37 @@ run() {
   fi
 }
 
-if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); fi
+run_aux() {
+  local name=$1; shift
+  write_aux_cfg "$name" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning ProfilesFilesAux.tla) >"$OUT/$name.out" 2>&1 || true
+  rm -rf "$OUT/meta-$name"
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+AUX_BACKOFF_PROPS=(BackoffStops NoFetchWithoutCause NoTaildropWaits)
+AUX_HOLD_PROPS=(HoldOnlySwitching StartOncePerHold StaleTimerIgnored ActiveMatchesHold)
+AUX_DROPDOWN_PROPS=(ListNeverSwitches PickNeverSwitchesToCurrent EachProfileListed CurrentProfileSelected)
+AUX_DROPDOWN_FINDINGS=(
+  "EachProfileListed:LookupByProfileID=TRUE"
+  "CurrentProfileSelected:PrivateMatchesMaskedName=TRUE"
+)
+
+if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); AUX_DROPDOWN_FINDINGS=(); fi
 is_known() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1@$2" ]] && return 0; done; return 1; }
+is_aux_known() { local x; for x in "${AUX_DROPDOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }
+contains() { local p=$1; shift; local x; for x in "$@"; do [[ $x == "$p" ]] && return 0; done; return 1; }
 
 status=0
 start=$SECONDS
+if [[ $AUX_ONLY == 0 ]]; then
 for spec in "${RUNS[@]}"; do
   name=${spec%%:*} part=$(cut -d: -f2 <<<"$spec")
   if [[ $part == profiles ]]; then props=("${PROFILE_PROPERTIES[@]}"); else props=("${FILE_PROPERTIES[@]}"); fi
@@ -269,6 +340,63 @@ for entry in "${KNOWN_FINDINGS[@]}"; do
     *) echo "FAIL  $res while checking $f in $r (counterexample: $OUT/$tag.out)"; [[ $status == 0 ]] && status=1 ;;
   esac
 done
+fi
+
+# Companion ProfilesFilesAux.tla checks (backoff, multi-hold switchHold, ProfileDropDown)
+if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_BACKOFF_PROPS[@]}"; then
+  p=("${AUX_BACKOFF_PROPS[@]}")
+  [[ -n $ONLY ]] && p=("$ONLY")
+  res=$(run_aux aux-backoff backoff 8 "" "${p[@]}")
+  case $res in
+    none) echo "PASS  [backoff] ${p[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/aux-backoff.out"; status=2 ;;
+    *) echo "FAIL  [backoff] $res (counterexample: $OUT/aux-backoff.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_HOLD_PROPS[@]}"; then
+  p=("${AUX_HOLD_PROPS[@]}")
+  [[ -n $ONLY ]] && p=("$ONLY")
+  res=$(run_aux aux-hold hold 5 "" "${p[@]}")
+  case $res in
+    none) echo "PASS  [hold] ${p[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/aux-hold.out"; status=2 ;;
+    *) echo "FAIL  [hold] $res (counterexample: $OUT/aux-hold.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_DROPDOWN_PROPS[@]}"; then
+  exp=()
+  for x in "${AUX_DROPDOWN_PROPS[@]}"; do
+    [[ -n $ONLY && $x != "$ONLY" ]] && continue
+    is_aux_known "$x" || exp+=("$x")
+  done
+  if [[ ${#exp[@]} -gt 0 ]]; then
+    res=$(run_aux aux-dropdown dropdown 3 "" "${exp[@]}")
+    case $res in
+      none) echo "PASS  [dropdown] ${exp[*]}" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/aux-dropdown.out"; status=2 ;;
+      *) echo "FAIL  [dropdown] $res (counterexample: $OUT/aux-dropdown.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  fi
+  for entry in "${AUX_DROPDOWN_FINDINGS[@]}"; do
+    f=${entry%%:*} ov=${entry#*:}
+    res=$(run_aux "find-$f" dropdown 3 "" "$f")
+    case $res in
+      "$f") echo "KNOWN FINDING still present: [dropdown] $f (counterexample: $OUT/find-$f.out)" ;;
+      none) echo "FIXED? [dropdown] $f now passes. Confirm with a test, then remove from AUX_DROPDOWN_FINDINGS."; status=1 ;;
+      tool-error) echo "TOOL ERROR, see $OUT/find-$f.out"; status=2 ;;
+      *) echo "FAIL  [dropdown] $res while checking $f (counterexample: $OUT/find-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+    res=$(run_aux "ctrl-$f" dropdown 3 "$ov" "$f")
+    case $res in
+      none) echo "PASS  [dropdown] $f (with $ov)" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/ctrl-$f.out"; status=2 ;;
+      *) echo "FAIL  [dropdown] $res with $ov (counterexample: $OUT/ctrl-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  done
+fi
+
 echo "model checked in $((SECONDS - start))s"
 
 # Coverage drift: covered code changed since the sync commit in SKILL.md.

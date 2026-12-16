@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Model-checks .agents/skills/verify-autosave/model/AutoSave.tla with TLC.
+# The model's guard constants are read from the code, so removing a guard turns
+# its constant FALSE and the check shows what breaks.
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+MODELED_TAILSCALE=v1.106.0
+
+# RUN:Part:MaxSwitches:MaxFailures:MaxSettings:MaxDirFlaps:MaxResends:MaxPrunes
+RUNS=(
+  core:autosave:1:1:1:0:0:1
+  dir:autosave:0:0:1:2:0:0
+  resend:autosave:2:0:0:0:1:0
+  prefs:prefs:0:0:3:0:0:0
+)
+
+CORE_PROPS=(NoWrongSave NoUncheckedWrongDelete AutoSaveCompletes FailureScopedToProfile FailedSaveNotRetried PendingRetried PendingPrunedOnProfileDelete)
+DIR_PROPS=(DirMissingSavesNothing DirBadLoggedOnce AutoSaveCompletes)
+RESEND_PROPS=(NoWrongSave NoUncheckedWrongDelete PendingRetried PendingDeletesOnlySaved)
+PREFS_PROPS=(PrefsNeverHalfConfigured)
+
+# Known findings on current master: PROPERTY@RUN:OVERRIDES
+KNOWN_FINDINGS=(
+  "AutoSaveCompletes@core:FailedKeyHasProfile=TRUE,SavingKeyHasProfile=TRUE,MaxSettings=0"
+  "FailureScopedToProfile@core:FailedKeyHasProfile=TRUE,SavingKeyHasProfile=TRUE,MaxSettings=0"
+  "PendingRetried@resend:SavingKeyHasProfile=TRUE"
+  "PendingDeletesOnlySaved@resend:PendingMatchBySizeOnly=FALSE"
+)
+
+ONLY=
+if [[ ${1:-} == --only ]]; then
+  ONLY=${2:?usage: check-autosave [--only PROPERTY]}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-autosave"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
+
+die() { echo "error: $*" >&2; exit 2; }
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
+fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256."
+
+ts=$(sed -n 's/^[[:space:]]*tailscale\.com \(v[^[:space:]]*\).*/\1/p' "$ROOT/go.mod" | head -n1)
+if [[ $ts != "$MODELED_TAILSCALE" ]]; then
+  echo "warning: go.mod has tailscale.com $ts, but the model describes $MODELED_TAILSCALE."
+fi
+
+anchor() {
+  [[ -f "$ROOT/$1" ]] && perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+IO=internal/ui/io.go
+PEND=internal/ui/pending.go
+APP=internal/ui/app.go
+SET=internal/ui/settings.go
+FILES=internal/tsutil/files.go
+FUNC_BODY='(?:(?!\n\}\n).)*?'
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+
+CHECK_PROFILE="$(anchor $FILES 'func checkProfile\(ctx context\.Context, profile ipn\.ProfileID\) error \{\s*cur, err := currentProfile\(ctx\)\s*if err != nil \{\s*return err\s*\}\s*if cur != profile \{\s*return ErrProfileChanged')"
+flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
+  "$(anchor $FILES 'func \(f \*Files\) Open\(ctx context\.Context, profile ipn\.ProfileID, name string\) \(io\.ReadCloser, int64, error\) \{\s*if err := checkProfile\(ctx, profile\); err != nil \{'"$FUNC_BODY"'getWaitingFile\(ctx, name\)'"$FUNC_BODY"'if err := checkProfile\(ctx, profile\); err != nil \{')" \
+  "$(anchor $IO 'a\.files\.Open\(ctx, profile, file\.Name\)')")"
+flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
+  "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
+flag SaveDefersDelete "$(all \
+  "$(anchor $IO 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)')" \
+  "$(anchor $IO 'func \(a \*App\) saveFile\('"$FUNC_BODY"'a\.deleteSaved\(ctx, profile, file\)')")"
+flag RetriesPending "$(all \
+  "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
+  "$(anchor $IO 'func \(a \*App\) retryPendingDeletes\('"$FUNC_BODY"'a\.pending\.take\(status\.Profile, status\.Files\)')")"
+flag PrunesDeletedProfiles "$(all \
+  "$(anchor $APP 'case \*tsutil\.ProfileStatus:(?:(?!\n\tcase ).)*?a\.pending\.prune\(status\.Profiles\)')" \
+  "$(anchor $PEND 'func \(p \*pendingDeletes\) prune\(profiles \[\]ipn\.LoginProfile\) \{'"$FUNC_BODY"'slices\.DeleteFunc')")"
+# TRUE only if autoSaveFailed / autoSaving use a composite profile+name key instead of bare string name.
+flag FailedKeyHasProfile "$(anchor $IO 'a\.autoSaveFailed\.Store\([^,\n]*profile[^,\n]*,')"
+flag SavingKeyHasProfile "$(anchor $IO 'a\.autoSaving\.LoadOrStore\([^,\n]*profile[^,\n]*,')"
+flag FailedStoredOnFail "$(anchor $IO 'if err != nil && !errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*a\.autoSaveFailed\.Store\(')"
+flag FailedPrunedWhenGone "$(anchor $IO 'a\.autoSaveFailed\.Range\(func\(key, _ any\) bool \{\s*if _, ok := waiting\[')"
+flag DirCheckedBeforeSave "$(anchor $IO 'if err := autosave\.DirOK\(dir\); err != nil \{')"
+flag DirBadDeduped "$(anchor $IO 'if a\.autoSaveDirBad != dir \{\s*a\.autoSaveDirBad = dir\s*slog\.Error\("taildrop auto-save directory unavailable"')"
+flag SettingsClearFailures "$(anchor $SET 'case "taildrop-auto-save", "taildrop-auto-save-dir":\s*gutil\.IdleAdd\(func\(\) \{(?:\s*\/\/[^\n]*)*\s*a\.clearAutoSaveFailures\(\)\s*a\.maybeAutoSaveFiles\(\)')"
+flag PrefsCancelRevertsAuto "$(anchor $SET 'selectFolder\(func\(\) \{\s*a\.settings\.SetBoolean\("taildrop-auto-save", false\)\s*\}\)')"
+# TRUE while pendingDeletes.take matches only apitype.WaitingFile (Name + Size).
+flag PendingMatchBySizeOnly "$(anchor $PEND 'slices\.Contains\(waiting, d\.File\)')"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/AutoSave.tla" "$OUT/"
+
+run_spec() { local r; for r in "${RUNS[@]}"; do [[ ${r%%:*} == "$1" ]] && { echo "$r"; return; }; done; die "unknown run $1"; }
+
+write_cfg() {
+  local name=$1 spec overrides=$3 kv k v
+  spec=$(run_spec "$2"); shift 3
+  local -A c
+  IFS=: read -r _ c[Part] c[MaxSwitches] c[MaxFailures] c[MaxSettings] c[MaxDirFlaps] c[MaxResends] c[MaxPrunes] <<<"$spec"
+  c[Part]="\"${c[Part]}\""
+  for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; c[$k]=${!v}; done
+  IFS=, read -ra kvs <<<"$overrides"
+  for kv in "${kvs[@]}"; do [[ -n $kv ]] && c[${kv%%=*}]=${kv#*=}; done
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    for k in Part MaxSwitches MaxFailures MaxSettings MaxDirFlaps MaxResends MaxPrunes "${FLAG_NAMES[@]}"; do
+      echo "  $k = ${c[$k]}"
+    done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tlc() {
+  local name=$1 run=$2 overrides=$3; shift 3
+  write_cfg "$name" "$run" "$overrides" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning AutoSave.tla) >"$OUT/$name.out" 2>&1 || true
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+finding_overrides() {
+  local key="$1@$2" e
+  for e in "${KNOWN_FINDINGS[@]}"; do
+    [[ ${e%%:*} == "$key" ]] && { echo "${e#*:}"; return 0; }
+  done
+  return 1
+}
+
+props_for() {
+  case $1 in
+    core) echo "${CORE_PROPS[@]}" ;;
+    dir) echo "${DIR_PROPS[@]}" ;;
+    resend) echo "${RESEND_PROPS[@]}" ;;
+    prefs) echo "${PREFS_PROPS[@]}" ;;
+  esac
+}
+
+status=0
+start=$SECONDS
+for spec in "${RUNS[@]}"; do
+  run=${spec%%:*}
+  read -ra props <<<"$(props_for "$run")"
+  if [[ -n $ONLY ]]; then
+    found=0
+    for p in "${props[@]}"; do [[ $p == "$ONLY" ]] && found=1; done
+    (( found )) || continue
+    res=$(run_tlc "$run-$ONLY" "$run" "" "$ONLY")
+    case $res in
+      none) echo "PASS  $ONLY ($run)" ;;
+      tool-error) echo "TOOL ERROR in $run, see $OUT/$run-$ONLY.out"; status=2 ;;
+      *) echo "FAIL  $res ($run, counterexample: $OUT/$run-$ONLY.out)"; status=1 ;;
+    esac
+    continue
+  fi
+
+  pass=()
+  declare -A ctrl_groups=()
+  for p in "${props[@]}"; do
+    if ov=$(finding_overrides "$p" "$run"); then
+      res=$(run_tlc "$run-find-$p" "$run" "" "$p")
+      case $res in
+        "$p") echo "KNOWN FINDING still present: $p ($run, $OUT/$run-find-$p.out)" ;;
+        none) echo "FIXED? $p ($run) now passes — confirm with a test and remove from KNOWN_FINDINGS"; status=1 ;;
+        tool-error) echo "TOOL ERROR checking $p in $run, see $OUT/$run-find-$p.out"; status=2 ;;
+        *) echo "FAIL  $res while checking $p ($run, $OUT/$run-find-$p.out)"; status=1 ;;
+      esac
+      ctrl_groups["$ov"]+="$p "
+    else
+      pass+=("$p")
+    fi
+  done
+
+  if (( ${#pass[@]} > 0 )); then
+    res=$(run_tlc "$run-main" "$run" "" "${pass[@]}")
+    case $res in
+      none) echo "PASS  ${pass[*]} ($run)" ;;
+      tool-error) echo "TOOL ERROR in $run, see $OUT/$run-main.out"; status=2 ;;
+      *) echo "FAIL  $res ($run, counterexample: $OUT/$run-main.out)"; status=1 ;;
+    esac
+  fi
+
+  idx=0
+  for ov in "${!ctrl_groups[@]}"; do
+    idx=$((idx + 1))
+    read -ra cprops <<<"${ctrl_groups[$ov]}"
+    res=$(run_tlc "$run-ctrl-$idx" "$run" "$ov" "${cprops[@]}")
+    case $res in
+      none) echo "PASS  ${cprops[*]} ($run with $ov)" ;;
+      tool-error) echo "TOOL ERROR in $run control, see $OUT/$run-ctrl-$idx.out"; status=2 ;;
+      *) echo "FAIL  $res ($run with $ov, counterexample: $OUT/$run-ctrl-$idx.out)"; status=1 ;;
+    esac
+  done
+  unset ctrl_groups
+done
+
+echo "model checked in $((SECONDS - start))s"
+
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+fi
+
+exit $status

@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Model-checks .agents/skills/verify-mullvad-page/model/MullvadPage.tla with TLC.
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+PROPERTIES=(GroupedByCountry SearchListsMatches EmptyOnlyWithoutMatches StackPageFollowsExitNode RevealFocusesVisibleRow EditedNodeRegrouped EditedNodeResearched)
+
+# Known findings on current master: PROPERTY:OVERRIDES
+KNOWN_FINDINGS=(
+  "EditedNodeRegrouped:UpdateMovesEditedCountry=TRUE,UpdateResearchesEdited=TRUE"
+  "EditedNodeResearched:UpdateMovesEditedCountry=TRUE,UpdateResearchesEdited=TRUE"
+  "RevealFocusesVisibleRow:RevealChecksNotSearching=TRUE"
+)
+
+ONLY=
+if [[ ${1:-} == --only ]]; then
+  ONLY=${2:?usage: check-mullvad-page [--only PROPERTY]}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-mullvad-page"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
+
+die() { echo "error: $*" >&2; exit 2; }
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
+fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256."
+
+anchor() {
+  [[ -f "$ROOT/$1" ]] && perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+MV=internal/ui/mullvadpage.go
+FUNC_BODY='(?:(?!\n\}\n).)*?'
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+
+flag UpdateSweepsMissing "$(anchor $MV 'for id, row := range page\.exitNodes \{\s*if row\.seen != gen \{\s*delete\(page\.exitNodes, id\)\s*page\.removeNodeRow\(row\)')"
+flag RemoveDropsEmptyCountry "$(anchor $MV 'if page\.countryHasNodes\(node\.country\) \{\s*return\s*\}\s*if loc := page\.locations\[node\.country\]; loc != nil \{'"$FUNC_BODY"'page\.LocationList\.Remove\(&loc\.Widget\)')"
+flag UpdateClearsOldCountry "$(anchor $MV 'if page\.activeCountry != exitNodeCountryCode \{\s*if old := page\.locations\[page\.activeCountry\]; old != nil \{\s*old\.SetSubtitle\(""\)')"
+flag UpdateMovesEditedCountry "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?row\.country\s*=')"
+flag UpdateResearchesEdited "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?nodesChanged\s*=\s*true')"
+flag ApplySearchFlattens "$(all \
+  "$(anchor $MV 'func \(page \*MullvadPage\) applySearch\(\) \{'"$FUNC_BODY"'page\.setNodeFlat\(node, searching\)')" \
+  "$(anchor $MV 'func \(page \*MullvadPage\) setNodeFlat\('"$FUNC_BODY"'page\.LocationList\.Append\(&node\.row\.Widget\)'"$FUNC_BODY"'loc\.AddRow\(&node\.row\.Widget\)')")"
+flag ApplySearchLongTitle "$(anchor $MV 'func \(page \*MullvadPage\) setNodeTitle\('"$FUNC_BODY"'if searching \{\s*title = mullvadLongLocationName\(loc\)')"
+flag ApplySearchShowsEmpty "$(anchor $MV 'empty := searching && !anyMatch\s*if page\.empty != empty \{\s*page\.empty = empty\s*page\.LocationList\.SetVisible\(!empty\)\s*page\.EmptyLabel\.SetVisible\(empty\)')"
+flag UpdateSetsStackChrome "$(all \
+  "$(anchor $MV 'if page\.stackTitle != title \{\s*page\.stackTitle = title\s*if page\.stackPage != nil \{\s*page\.stackPage\.SetTitle\(title\)')" \
+  "$(anchor $MV 'if page\.needsAttention != needsAttention \{\s*page\.needsAttention = needsAttention\s*if page\.stackPage != nil \{\s*page\.stackPage\.SetNeedsAttention\(needsAttention\)')")"
+flag RevealClearsSearch "$(anchor $MV 'func \(page \*MullvadPage\) Reveal\('"$FUNC_BODY"'if page\.searching\(\) \{\s*page\.SearchEntry\.SetText\(""\)\s*page\.setQuery\(""\)')"
+flag RevealExpandsCountry "$(anchor $MV 'if loc := page\.locations\[node\.country\]; loc != nil && !node\.flat && !loc\.GetExpanded\(\) \{\s*loc\.SetExpanded\(true\)'"$FUNC_BODY"'gutil\.TimeoutAdd\(expanderRevealDelay, focus\)')"
+flag RevealChecksBeforeFocus "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] == node \{\s*node\.row\.GrabFocus\(\)')"
+flag RevealChecksNotSearching "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] == node && !page\.searching\(\) \{')"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/MullvadPage.tla" "$OUT/"
+
+write_cfg() {
+  local name=$1 overrides=$2 kv k v; shift 2
+  local -A c=([MaxOps]=4 [MaxEdits]=1)
+  for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; c[$k]=${!v}; done
+  IFS=, read -ra kvs <<<"$overrides"
+  for kv in "${kvs[@]}"; do [[ -n $kv ]] && c[${kv%%=*}]=${kv#*=}; done
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    for k in MaxOps MaxEdits "${FLAG_NAMES[@]}"; do echo "  $k = ${c[$k]}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tlc() {
+  local name=$1 overrides=$2; shift 2
+  write_cfg "$name" "$overrides" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning MullvadPage.tla) >"$OUT/$name.out" 2>&1 || true
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+finding_overrides() {
+  local e
+  for e in "${KNOWN_FINDINGS[@]}"; do
+    [[ ${e%%:*} == "$1" ]] && { echo "${e#*:}"; return 0; }
+  done
+  return 1
+}
+
+status=0
+start=$SECONDS
+if [[ -n $ONLY ]]; then
+  res=$(run_tlc "only-$ONLY" "" "$ONLY")
+  case $res in
+    none) echo "PASS  $ONLY" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/only-$ONLY.out"; status=2 ;;
+    *) echo "FAIL  $res (counterexample: $OUT/only-$ONLY.out)"; status=1 ;;
+  esac
+else
+  pass=()
+  declare -A ctrl_groups=()
+  for p in "${PROPERTIES[@]}"; do
+    if ov=$(finding_overrides "$p"); then
+      res=$(run_tlc "find-$p" "" "$p")
+      case $res in
+        "$p") echo "KNOWN FINDING still present: $p ($OUT/find-$p.out)" ;;
+        none) echo "FIXED? $p now passes — confirm with a test and remove from KNOWN_FINDINGS"; status=1 ;;
+        tool-error) echo "TOOL ERROR checking $p, see $OUT/find-$p.out"; status=2 ;;
+        *) echo "FAIL  $res while checking $p ($OUT/find-$p.out)"; status=1 ;;
+      esac
+      ctrl_groups["$ov"]+="$p "
+    else
+      pass+=("$p")
+    fi
+  done
+  if (( ${#pass[@]} > 0 )); then
+    res=$(run_tlc main "" "${pass[@]}")
+    case $res in
+      none) echo "PASS  ${pass[*]}" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+      *) echo "FAIL  $res (counterexample: $OUT/main.out)"; status=1 ;;
+    esac
+  fi
+  idx=0
+  for ov in "${!ctrl_groups[@]}"; do
+    idx=$((idx + 1))
+    read -ra cprops <<<"${ctrl_groups[$ov]}"
+    res=$(run_tlc "ctrl-$idx" "$ov" "${cprops[@]}")
+    case $res in
+      none) echo "PASS  ${cprops[*]} (with $ov)" ;;
+      tool-error) echo "TOOL ERROR in control, see $OUT/ctrl-$idx.out"; status=2 ;;
+      *) echo "FAIL  $res (with $ov, counterexample: $OUT/ctrl-$idx.out)"; status=1 ;;
+    esac
+  done
+fi
+echo "model checked in $((SECONDS - start))s"
+
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+fi
+exit $status

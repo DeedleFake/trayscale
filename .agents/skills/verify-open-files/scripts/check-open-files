@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Model-checks .agents/skills/verify-open-files/model/OpenFiles.tla with TLC.
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+PROPERTIES=(NoUseAfterFree NoFileRefLeak NoDialogBeforeOnline SpinnerBalanced PushesMatchSelection)
+
+ONLY=
+if [[ ${1:-} == --only ]]; then
+  ONLY=${2:?usage: check-open-files [--only PROPERTY]}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-open-files"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
+
+die() { echo "error: $*" >&2; exit 2; }
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
+fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256."
+
+anchor() {
+  [[ -f "$ROOT/$1" ]] && perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+APP=internal/ui/app.go
+IO=internal/ui/io.go
+DLG=internal/ui/dialogs.go
+FUNC_BODY='(?:(?!\n\}\n).)*?'
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+
+flag FileArrayRefs "$(anchor $APP 'func fileArray\(p uintptr, n int32\) \[\]\*gio\.FileBase \{'"$FUNC_BODY"'gutil\.Obj\(f\)\.Ref\(\)')"
+flag OpenWaitsOnline "$(all \
+  "$(anchor $APP 'func \(a \*App\) onAppOpen\(ctx context\.Context, files \[\]\*gio\.FileBase\) \{\s*a\.openFiles\(ctx, files, a\.bus\.Online\)')" \
+  "$(anchor $APP 'func \(a \*App\) openFiles\('"$FUNC_BODY"'s, err := online\(wait\)\s*gutil\.IdleAdd\(func\(\) \{'"$FUNC_BODY"'a\.showSendFiles\(ctx, s, files\)')")"
+flag GiveUpUnrefsFiles "$(anchor $APP 'func \(a \*App\) openFiles\('"$FUNC_BODY"'if err != nil \{'"$FUNC_BODY"'unrefFiles\(files\)'"$FUNC_BODY"'return')"
+flag WaitGroupBeforeUnref "$(anchor $APP 'func \(a \*App\) showSendFiles\('"$FUNC_BODY"'wg\.Go\(func\(\) \{ a\.pushFile\(ctx, option\.Value\.StableID\(\), file\) \}\)'"$FUNC_BODY"'go func\(\) \{\s*wg\.Wait\(\)\s*gutil\.IdleAdd\(func\(\) \{ unrefFiles\(files\) \}\)')"
+flag PushCallsStopSpin "$(anchor $IO 'func \(a \*App\) pushFile\('"$FUNC_BODY"'a\.spin\(\)\s*defer a\.stopSpin\(\)')"
+flag CancelPassesNil "$(anchor $DLG 'func \(d Select\[T\]\) Show\('"$FUNC_BODY"'if response != "select" \{\s*res\(nil\)\s*return')"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-24s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/OpenFiles.tla" "$OUT/"
+
+write_cfg() {
+  local name=$1; shift
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  MaxOpens = 2"
+    echo "  MaxBusFlips = 1"
+    echo "  MaxPushFails = 1"
+    for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; echo "  $k = ${!v}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tlc() {
+  local name=$1; shift
+  write_cfg "$name" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning OpenFiles.tla) >"$OUT/$name.out" 2>&1 || true
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+expected=("${PROPERTIES[@]}")
+[[ -n $ONLY ]] && expected=("$ONLY")
+
+status=0
+start=$SECONDS
+res=$(run_tlc main "${expected[@]}")
+case $res in
+  none) echo "PASS  ${expected[*]}" ;;
+  tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+  *) echo "FAIL  $res (counterexample: $OUT/main.out)"; status=1 ;;
+esac
+echo "model checked in $((SECONDS - start))s"
+
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+fi
+exit $status

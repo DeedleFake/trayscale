@@ -215,13 +215,23 @@ Each finding lists the shortest path TLC found, in code terms. All of them come 
 
 **A file sent again under the same name within `Interval` gets no notification** (`NoMissedFileNotice` in `files` and `switches`). `f2` is taken and sent again between two checks, so `push` sees the same name and size. LocalAPI gives only names and sizes, so the code can't tell it apart. The property holds with `Resends=FALSE`, including across a disconnect in `files` with `MaxToggles=2`.
 
+### Companion model (`model/ProfilesFilesAux.tla`)
+
+`scripts/check-profiles-and-files` also runs `model/ProfilesFilesAux.tla` (~6 seconds total across three parts), closing the gaps left outside `ProfilesAndFiles.tla`'s bounds:
+
+- **`backoff`**: `Profiles.fetchLoop` (`sources.go:77-163`) and `Files.filesRun` (`files.go:173-392`) retry backoff (`retryDelay` stopping at `maxRetries = 5`), `ErrNoTaildrop` passive wait, and `await` signal coalescing (`BackoffStops`, `NoFetchWithoutCause`, `NoTaildropWaits` — all PASS).
+- **`hold`**: Multiple consecutive `switchHold` holds (`switchhold.go:11-52`) with overlapping 5s `switchTimeout` timers capturing `gen` (`HoldOnlySwitching`, `StartOncePerHold`, `StaleTimerIgnored`, `ActiveMatchesHold` — all PASS).
+- **`dropdown`**: `MainWindow.updateProfiles` (`mainwindow.go:125-167, 696-721`) with `updatingProfiles` re-entrancy guard, `UpdateStrings` by-name dedup, `selected-item` lookup, and `metadata.Private` masking (`ListNeverSwitches` and `PickNeverSwitchesToCurrent` PASS, plus two known findings):
+  1. **`EachProfileListed` (known finding, `dropdown`):** `MainWindow.updateProfiles` populates `profileModel` via `listmodels.UpdateStrings` using `profile.Name`, and the `selected-item` handler matches by `p.Name == item` (`TODO` at `mainwindow.go:142`). Two profiles with the same `Name` on different tailnets (or any two profiles under `metadata.Private`) collapse into a single dropdown row. Control `LookupByProfileID=TRUE` passes.
+  2. **`CurrentProfileSelected` (known finding, `dropdown`):** When `metadata.Private` is true, `updateProfiles` (`mainwindow.go:706-717`) puts `"profile@example.com"` into `profileModel`, then searches `profileSortModel` for the unmasked `status.Profile.Name`, so `ok` is `false` and the active profile is never selected. Control `PrivateMatchesMaskedName=TRUE` passes.
+
 ## Coverage
 
-Sync commit: `6b8fed8`
+Sync commit: `5f34a54`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-- `internal/tsutil/sources.go`: `Profiles`, `profilesTriggers`, `kick`, `fetchLoop`, `await`
+- `internal/tsutil/sources.go`: `Profiles`, `profilesTriggers`, `kick`, `fetchLoop`, `await`, `retryDelay`, `maxRetries`
 - `internal/tsutil/files.go`: `Files` (`Open`, `Delete`, `checkProfile`), `filesResets`, `filesRun` (`run`, `check`, `next`, `drain`, `reset`, `online`, `push`, `remember`), `profileWaitingFiles`, `arrivedFiles`
 - `internal/tsutil/bus.go`: `Bus.Run`, `publish`, `latest`, `watchOnce`, `SetRunning`, `watchState.apply`, `fire`
 - `internal/tsutil/client.go`: `waitingFiles`, `getWaitingFile`, `deleteWaitingFile`, `currentProfile`, `getProfileStatus`, `switchProfile`

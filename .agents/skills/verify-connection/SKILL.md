@@ -55,6 +55,7 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `OfflineClearsEngine` | `showIPN` sets `a.engine = nil` when `!online` | `OfflineIdleAndCleared` |
 | `OfflineClearsWaiting` | `showIPN` sets `a.waiting = nil` when `!online` | `OfflineIdleAndCleared` |
 | `OfflineIgnoresEngine` | the `EngineStatus` case of `App.update` returns if `!a.online` | `OfflineIdleAndCleared` |
+| `OfflineIgnoresFiles` | the `FileStatus` case of `App.update` returns if `!a.online` (currently `FALSE` on `master`) | `OfflineIdleAndCleared` |
 | `WindowClearsEngine` | `MainWindow.Update` sets `win.engine = nil` when the status is not online | `OfflineIdleAndCleared` |
 | `NeedsAuthPrompts` | `setRunning` offers a login confirmation instead of `SetRunning` when `NeedsAuth()`, and `NeedsAuth` is `State == NeedsLogin` | `NeedsAuthPromptsLogin` |
 | `LoginWaitsAfterStart` | `login` calls `StartLogin`, then `a.bus.Next`, or `WaitBrowseURL` runs `fn` before taking a cursor. FALSE is the subscribe-first order in `WaitBrowseURL` | none: `LoginSeesBrowseURL` holds when this is FALSE |
@@ -62,6 +63,13 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `SetRunningResendsOnFail` | `SetRunning` queues `resend` when `run` returns an error | `SetRunningHoldReleases`: the switch stays flipped after a failed start that published nothing |
 | `WatchSendsNoState` | `watch` sends a synthetic `NoState` when the bus connection drops | `DaemonReconnectResyncs` |
 | `FilesGatedOnline` | `Files` only pushes a list when `Bus.latest` is online | `OfflineIdleAndCleared` |
+| `OperatorCheckLatched` | `showIPN` latches `a.operatorCheck = true` on first online status (`AppBusLifecycle.tla`) | `OperatorCheckedOnce` |
+| `SpinPairsStopSpin` | `spin()` increments `a.spinnum` and `stopSpin()` decrements it (`AppBusLifecycle.tla`) | `SpinCountsWork` |
+| `ActivateSyncsSpinner` | `onAppActivate` sets `WorkSpinner.SetVisible(a.spinnum > 0)` (currently `FALSE` on `master`) | `SpinnerShownOnOpen` |
+| `HideWindowConsumedOnce` | `ConnectActivate` clears `hideWindow = false` on first activate (`AppBusLifecycle.tla`) | `HideWindowOnlyFirstActivate` |
+| `SelfChangeClearsPeers` | `IPNStatus.applySelfChange` clears `Peers` and `FileTargets` when `!sameSelfNode` (`AppBusLifecycle.tla`) | `WatchStateIdentityClearsPeers` |
+| `OnlineSubscribesFirst` | `Bus.Online` takes `b.signals()` before checking `b.latest.Load()` (`AppBusLifecycle.tla`) | `OnlineWaiterNeverMisses` |
+| `SetRunningChecksStopped` | `Bus.SetRunning` selects on `<-b.stopped` when acquiring and releasing holds (`AppBusLifecycle.tla`) | `SetRunningSerializedAndUnblocks` |
 
 A regex checks the shape of one guard. It does not see a new code path that changes what the guard means. Model such a path as a new action before trusting a pass.
 
@@ -94,21 +102,27 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | `DaemonDrops`, `WatchReportsDown` | `watchOnce` failing, then `watch` sending a synthetic `NoState` with empty prefs, so a profile `switchHold` does not hold it. |
 | `DaemonReturns`, `WatchReconnects` | tailscaled is reachable again, `watchOnce` remakes the connection, and the initial state notify is published. |
 | `EngineArrives` | `NewEngine` → `IdleAdd`, not held. |
-| `FileArrives` | `Files.push`, only while `Bus.latest` is online. |
+| `FilesChecksOnline`, `FilesPushes` | `filesRun.run` (`files.go:198-215`): checks `online()`/`drain()` on its own goroutine, then calls `r.push()` → `IdleAdd` with no lock against `Bus.publish`. |
+| `AppBusLifecycle.tla` (`app` / `bus`) | Companion model covering `App.spinnum` + `onAppActivate`/`CloseRequest`, `operatorCheck`, `hideWindow`, `applySelfChange`, `Bus.Online`, and concurrent `SetRunning` against `b.stopped`. |
 
-The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning`. A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. Profile switches, the operator dialog, `NeedsMachineAuth`, and wall-clock delays other than the login timeout and the 5s reconnect wait (which is one step) are left out.
+The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning` (with `MaxToggles = 1, MaxLogins = 1` for the `OfflineIdleAndCleared` finding/control runs to keep runtime around 30 seconds). A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race.
+
+## Findings
+
+1. **`OfflineIdleAndCleared` (known finding, `Connection.tla`):** `filesRun.run` (`internal/tsutil/files.go:198-215`) checks `r.drain()`/`r.online()` and then calls `r.push()` → `gutil.IdleAdd` with no lock against `Bus.publish`. If Tailscale goes offline between those steps, `Bus.publish` queues `IPNStatus(Stopped/NoState)` ahead of `FileStatus` on `mainQ`. Unlike `EngineStatus` (`app.go:150`), the `FileStatus` case of `App.update` (`app.go:160-180`) has no `if !a.online { return }` guard, so it writes `a.waiting = status` while `!a.online`. The control run with `OfflineIgnoresFiles=TRUE` passes.
+2. **`SpinnerShownOnOpen` (known finding, `AppBusLifecycle.tla` `app`):** `NewMainWindow` starts `WorkSpinner` hidden, and `onAppActivate` (`internal/ui/app.go:586-608`) never syncs `WorkSpinner.SetVisible(a.spinnum > 0)`. Opening the window while a background save or push is already in flight leaves `WorkSpinner` hidden until the next `spin()`/`stopSpin()` call. The control run with `ActivateSyncsSpinner=TRUE` passes.
 
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `9519976`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-- `internal/tsutil/bus.go`: `Bus.Run`, `watch`, `watchOnce`, `publish`, `Next`, `WaitBrowseURL`, `cursor`, `Latest`, `SetRunning`, `fire`
-- `internal/tsutil/poller.go`: `IPNStatus.Online`, `IPNStatus.NeedsAuth`, `IPNStatus.copy`
+- `internal/tsutil/bus.go`: `Bus.Run`, `watch`, `watchOnce`, `publish`, `Online`, `Next`, `WaitBrowseURL`, `cursor`, `Latest`, `SetRunning`, `fire`
+- `internal/tsutil/poller.go`: `IPNStatus.Online`, `IPNStatus.NeedsAuth`, `IPNStatus.applySelfChange`, `IPNStatus.copy`
 - `internal/tsutil/client.go`: `Start`, `Stop`, `StartLogin`
-- `internal/tsutil/files.go`: `filesRun.online`, `filesRun.push`
-- `internal/ui/app.go`: `App.update`, `showIPN`, `setRunning`, `toggleConn`, `login`, `App.Run` (`New` and `NewEngine` via `IdleAdd`)
+- `internal/tsutil/files.go`: `filesRun.online`, `filesRun.drain`, `filesRun.push`
+- `internal/ui/app.go`: `App.update`, `showIPN`, `setRunning`, `toggleConn`, `login`, `spin`, `stopSpin`, `onAppActivate`, `hideWindow`, `App.Run` (`New` and `NewEngine` via `IdleAdd`)
 - `internal/ui/mainwindow.go`: `setStatus`, `MainWindow.Update`, `updateStatusSwitch`
 - `internal/ui/offlinepage.go`: `OfflinePage.Update`, `NeedsAuthGroup`
 - `internal/tray/tray.go`: `OnConnToggle`

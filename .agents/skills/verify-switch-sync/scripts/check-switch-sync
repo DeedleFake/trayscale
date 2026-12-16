@@ -61,8 +61,11 @@ SELF=internal/ui/selfpage.go
 PEER=internal/ui/peerpage.go
 MV=internal/ui/mullvadpage.go
 WID=internal/ui/widgets.go
+BUS=internal/tsutil/bus.go
 FLAG_NAMES=()
+COUPLE_FLAG_NAMES=()
 flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+cflag() { COUPLE_FLAG_NAMES+=("$1"); printf -v "CFLAG_$1" %s "$2"; }
 # The start of each state-set handler, up to its same-state guard.
 GUARD='gutil\.Connect\(sw, sw\.ConnectStateSet, func\(_ gtk\.Switch, s bool\) bool \{\s*if s == sw\.GetState\(\) \{\s*return false\s*\}\s*'
 # The handler's error path, after the LocalAPI call.
@@ -86,13 +89,22 @@ flag UpdatesCallSet "$(all \
   "$(anchor $PEER '\n\tpage\.exitSwitch\.set\(exitNode\)\n')" \
   "$(anchor $MV '\n\t\trow\.sw\.set\(exitNode\)\n')")"
 
+cflag PeerDisablesAdvertise "$(all \
+  "$(anchor $PEER 'if s \{\s*err := tsutil\.AdvertiseExitNode\(context\.TODO\(\), false\)')" \
+  "$(anchor $MV 'if s \{\s*err := tsutil\.AdvertiseExitNode\(context\.TODO\(\), false\)')")"
+cflag AdvertiseDisablesExit "$(anchor $SELF 'connectSwitch\(page\.AdvertiseExitNodeRow, "advertise exit node", func\(s bool\) error \{\s*if s \{\s*err := tsutil\.DisableExitNode\(context\.TODO\(\)\)')"
+cflag HoldFlushesPending "$(anchor $BUS 'if pending != nil && holds == 0 \{\s*b\.publish\(pending\)')"
+
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
   v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
 done
+for k in "${COUPLE_FLAG_NAMES[@]}"; do
+  v="CFLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$SKILL_DIR/model/SwitchSync.tla" "$OUT/"
+cp "$SKILL_DIR/model/SwitchSync.tla" "$SKILL_DIR/model/SwitchCoupling.tla" "$OUT/"
 
 # write_cfg NAME INVARIANTS...
 write_cfg() {
@@ -111,13 +123,27 @@ write_cfg() {
   } >"$OUT/$name.cfg"
 }
 
-# run NAME INVARIANTS...: prints the violated invariant, "none", or
-# "tool-error".
-run() {
+write_couple_cfg() {
   local name=$1; shift
-  write_cfg "$name" "$@"
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  MaxOps = 4"
+    echo "  HandlerClearsSynced = $FLAG_HandlerClearsSynced"
+    echo "  FailureFlipsBack = $FLAG_FailureFlipsBack"
+    echo "  SetStateFirst = $FLAG_SetStateFirst"
+    echo "  SetSkipsOnlySynced = $FLAG_SetSkipsOnlySynced"
+    for k in "${COUPLE_FLAG_NAMES[@]}"; do v="CFLAG_$k"; echo "  $k = ${!v}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tla() {
+  local mod=$1 name=$2
   (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
-    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning SwitchSync.tla) >"$OUT/$name.out" 2>&1 || true
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning "$mod") >"$OUT/$name.out" 2>&1 || true
+  rm -rf "$OUT/meta-$name"
   if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
     echo none
   elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
@@ -127,17 +153,35 @@ run() {
   fi
 }
 
-expected=("${PROPERTIES[@]}")
-[[ -n $ONLY ]] && expected=("$ONLY")
+run() { local name=$1; shift; write_cfg "$name" "$@"; run_tla SwitchSync.tla "$name"; }
+run_couple() { local name=$1; shift; write_couple_cfg "$name" "$@"; run_tla SwitchCoupling.tla "$name"; }
+
+COUPLE_PROPS=(CoupledSwitchesMatchPrefs ExitAndAdvertiseMutuallyExclusive NoCoupledCallFromUpdate)
+contains() { local p=$1; shift; local x; for x in "$@"; do [[ $x == "$p" ]] && return 0; done; return 1; }
 
 status=0
 start=$SECONDS
-result=$(run main "${expected[@]}")
-case $result in
-  none) echo "PASS  ${expected[*]}" ;;
-  tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
-  *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
-esac
+if [[ -z $ONLY ]] || contains "$ONLY" "${PROPERTIES[@]}"; then
+  expected=("${PROPERTIES[@]}")
+  [[ -n $ONLY ]] && expected=("$ONLY")
+  result=$(run main "${expected[@]}")
+  case $result in
+    none) echo "PASS  ${expected[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+    *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
+  esac
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${COUPLE_PROPS[@]}"; then
+  cexp=("${COUPLE_PROPS[@]}")
+  [[ -n $ONLY ]] && cexp=("$ONLY")
+  result=$(run_couple coupling "${cexp[@]}")
+  case $result in
+    none) echo "PASS  [coupling] ${cexp[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/coupling.out"; status=2 ;;
+    *) echo "FAIL  [coupling] $result (counterexample: $OUT/coupling.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
+fi
 echo "model checked in $((SECONDS - start))s"
 
 # Coverage drift: covered code changed since the sync commit in SKILL.md.

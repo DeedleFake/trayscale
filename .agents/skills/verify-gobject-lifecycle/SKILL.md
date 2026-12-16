@@ -63,7 +63,9 @@ Each line of `breaks.tsv` changes the real code in a scratch worktree and must m
 | `init-no-bind` | `init` doesn't fill the child fields | `TemplateBound` |
 | `lookup-wrong-class` | `Lookup` gives a value for any object | `LookupFindsLive` |
 
-`new-window-no-ref` finalizes the window when it is destroyed while the caller still holds it, so `FinalizedWhenUnowned` fails. `dispose-not-latched` runs `Dispose` again when the caller drops the row, so `DisposeOnce` fails.
+`new-window-no-ref` finalizes the window when it is destroyed while the caller still holds it, so `FinalizedWhenUnowned` fails. `dispose-not-latched` runs `Dispose` on every dispose GObject sends, so `DisposeOnce` fails. `dispose-parent-first` frees the Label before `Dispose` runs, so `ChildrenAliveInDispose` fails.
+
+These breaks free an object the harness would otherwise touch, and what touching a freed GObject does depends on the GLib build and the allocator: it can crash, or it can return garbage. So the harness never touches one. `fvRow.Dispose` reads the Label only on the first dispose, and only while a GObject weak pointer says the Label is alive. `finish` drops the caller's reference only while the class still holds the instance, and otherwise reports `FinalizedWhenUnowned` and leaks it. With that, each row fails its property on any GLib instead of crashing on some.
 
 ## Findings
 

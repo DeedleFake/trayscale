@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/gobject"
@@ -34,13 +35,32 @@ type fvRow struct {
 type fvClassRec struct {
 	disposes int
 	label    string
+	// labelPtr is the row's Label, as a GObject weak pointer that
+	// GObject sets to 0 when the Label is finalized.
+	labelPtr uintptr
 }
+
+// fvRecs keeps every fvClassRec reachable while GObject may still clear
+// its labelPtr.
+var fvRecs []*fvClassRec
 
 func (r *fvRow) Dispose() {
 	if r.rec == nil {
 		return
 	}
 	r.rec.disposes++
+	if r.rec.disposes > 1 {
+		// A second dispose runs after the first one released the
+		// children, so reading the Label here would read a freed
+		// object and crash before DisposeOnce could report.
+		return
+	}
+	if r.rec.labelPtr == 0 {
+		// The Label was finalized before this Dispose, so reading it
+		// would read a freed object.
+		r.rec.label = "(finalized)"
+		return
+	}
 	r.rec.label = r.Label.GetLabel()
 }
 
@@ -91,6 +111,7 @@ type fvClassInst struct {
 
 type fvClassWorld struct {
 	props    *fvProps
+	trace    string // the sequence so far, for finish's counterexample
 	box      *gtk.Box
 	insts    []*fvClassInst
 	liveBase int
@@ -137,6 +158,11 @@ func (w *fvClassWorld) addRow(name string, r *fvRow, trace string) {
 	p := w.props
 	in := &fvClassInst{name: name, row: r, rec: new(fvClassRec), caller: true}
 	r.rec = in.rec
+	if r.Label != nil {
+		in.rec.labelPtr = r.Label.GoPointer()
+		gobject.ObjectNewFromInternalPtr(in.rec.labelPtr).AddWeakPointer(uintptr(unsafe.Pointer(&in.rec.labelPtr)))
+		fvRecs = append(fvRecs, in.rec)
+	}
 	p.check("TemplateBound", r.Label != nil && r.Label.GetLabel() == "unset",
 		"a new row's Label is %v\n%v", r.Label, trace)
 	p.check("NewOwnsRef", !r.Widget().IsFloating(), "a new row is floating\n%v", trace)
@@ -153,6 +179,7 @@ func (w *fvClassWorld) row(i int) *fvClassInst {
 
 func (w *fvClassWorld) step(op string, seq []string) {
 	trace := strings.Join(seq, "\n")
+	w.trace = trace
 	switch op {
 	case "Class.New makes a row", "GtkBuilder makes a row":
 		if len(w.rows()) >= 2 {
@@ -228,12 +255,7 @@ func (w *fvClassWorld) checkAll(trace string) {
 		if in.gone {
 			continue
 		}
-		var held bool
-		if in.row != nil {
-			_, held = fvRowClass.lookup(in.ptr)
-		} else {
-			_, held = fvWinClass.lookup(in.ptr)
-		}
+		held := w.held(in)
 		p.check("FinalizedWhenUnowned", held == owned,
 			"%s finalized=%v while owned=%v\n%v", in.name, !held, owned, trace)
 		wantDisposes := 0
@@ -269,6 +291,17 @@ func (w *fvClassWorld) checkAll(trace string) {
 	p.check("LookupFindsLive", !isRow, "Lookup finds a row for a plain box\n%v", trace)
 }
 
+// held reports whether in's class still holds it, which it does until
+// finalize. It reads only the class's map, never the object.
+func (w *fvClassWorld) held(in *fvClassInst) bool {
+	if in.row != nil {
+		_, ok := fvRowClass.lookup(in.ptr)
+		return ok
+	}
+	_, ok := fvWinClass.lookup(in.ptr)
+	return ok
+}
+
 func (w *fvClassWorld) fingerprint() string {
 	var b strings.Builder
 	for _, in := range w.insts {
@@ -289,6 +322,15 @@ func (w *fvClassWorld) finish() {
 			gtk.WindowNewFromInternalPtr(in.ptr).Destroy()
 		}
 		if in.caller {
+			if !w.held(in) {
+				// The code finalized it while the caller still held a
+				// reference. Dropping that reference would free it
+				// twice and crash before FinalizedWhenUnowned could
+				// report, so leak it.
+				w.props.check("FinalizedWhenUnowned", false,
+					"%s was finalized while the caller still held it, once the box and windows let go of it\n%v", in.name, w.trace)
+				continue
+			}
 			gobject.ObjectNewFromInternalPtr(in.ptr).Unref()
 		}
 	}

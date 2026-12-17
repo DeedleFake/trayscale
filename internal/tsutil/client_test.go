@@ -65,7 +65,7 @@ func TestSetUseExitNodeFallback(t *testing.T) {
 			go srv.Serve(l)
 			defer srv.Close()
 
-			err := SetUseExitNode(t.Context(), test.use, SelectPreviousExitNode)
+			_, err := SetUseExitNode(t.Context(), test.use, SelectPreviousExitNode)
 			if test.wantError {
 				require.ErrorContains(t, err, "disable denied")
 			} else {
@@ -168,11 +168,12 @@ func (d *fakeExitNodeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestSetUseExitNodeSelection(t *testing.T) {
 	tests := []struct {
-		name     string
-		sel      ExitNodeSelection
-		restore  ipn.Prefs
-		wantID   tailcfg.StableNodeID
-		wantAuto ipn.ExitNodeExpression
+		name                       string
+		sel                        ExitNodeSelection
+		restore                    ipn.Prefs
+		wantID                     tailcfg.StableNodeID
+		wantAuto                   ipn.ExitNodeExpression
+		wantRecommendedForPrevious bool
 	}{
 		{
 			name:     "recommended turns on automatic selection",
@@ -194,10 +195,11 @@ func TestSetUseExitNodeSelection(t *testing.T) {
 			wantID:  "resolved",
 		},
 		{
-			name:    "previous pins a node when automatic selection is unresolved",
-			sel:     SelectPreviousExitNode,
-			restore: ipn.Prefs{ExitNodeID: "auto:any", AutoExitNode: ipn.AnyExitNode},
-			wantID:  "suggested",
+			name:                       "previous pins a node when automatic selection is unresolved",
+			sel:                        SelectPreviousExitNode,
+			restore:                    ipn.Prefs{ExitNodeID: "auto:any", AutoExitNode: ipn.AnyExitNode},
+			wantID:                     "suggested",
+			wantRecommendedForPrevious: true,
 		},
 	}
 	for _, test := range tests {
@@ -208,7 +210,9 @@ func TestSetUseExitNodeSelection(t *testing.T) {
 			go srv.Serve(l)
 			defer srv.Close()
 
-			require.NoError(t, SetUseExitNode(t.Context(), true, test.sel))
+			recommendedForPrevious, err := SetUseExitNode(t.Context(), true, test.sel)
+			require.NoError(t, err)
+			require.Equal(t, test.wantRecommendedForPrevious, recommendedForPrevious)
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			require.Equal(t, test.wantID, d.prefs.ExitNodeID)
@@ -224,8 +228,10 @@ func TestSetUseExitNodePreviousAfterAutomatic(t *testing.T) {
 	go srv.Serve(l)
 	defer srv.Close()
 
-	require.NoError(t, SetUseExitNode(t.Context(), false, SelectPreviousExitNode))
-	require.NoError(t, SetUseExitNode(t.Context(), true, SelectPreviousExitNode))
+	_, err := SetUseExitNode(t.Context(), false, SelectPreviousExitNode)
+	require.NoError(t, err)
+	_, err = SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	require.NoError(t, err)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	require.Equal(t, tailcfg.StableNodeID("resolved"), d.prefs.ExitNodeID)

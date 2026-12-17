@@ -112,14 +112,15 @@ func (a *App) deleteSaved(ctx context.Context, profile ipn.ProfileID, file apity
 // thread and deletes in the background.
 func (a *App) retryPendingDeletes(status *tsutil.FileStatus) {
 	for _, file := range a.pending.take(status.Profile, status.Files) {
-		// Taken by the name, so that maybeAutoSaveFiles doesn't save
-		// it again.
-		if _, loaded := a.autoSaving.LoadOrStore(file.Name, struct{}{}); loaded {
+		// Taken by profile and name, so that maybeAutoSaveFiles doesn't
+		// save it again without blocking other profiles.
+		key := profileFile{profile: status.Profile, name: file.Name}
+		if _, loaded := a.autoSaving.LoadOrStore(key, struct{}{}); loaded {
 			a.pending.add(status.Profile, file)
 			continue
 		}
 		go func() {
-			defer a.autoSaving.Delete(file.Name)
+			defer a.autoSaving.Delete(key)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			err := a.deleteSaved(ctx, status.Profile, file)
@@ -141,6 +142,7 @@ func (a *App) autoSaveSettings() (enabled bool, dir string) {
 // files can be tried again (for example after the destination directory
 // is fixed or the user reconfigures auto-save).
 func (a *App) clearAutoSaveFailures() {
+	a.autoSaveGen++
 	a.autoSaveFailed.Range(func(key, _ any) bool {
 		a.autoSaveFailed.Delete(key)
 		return true
@@ -176,51 +178,76 @@ func (a *App) maybeAutoSaveFiles() {
 	}
 	a.autoSaveDirBad = ""
 
+	profile := a.waiting.Profile
 	waiting := make(map[string]apitype.WaitingFile, len(a.waiting.Files))
 	for _, f := range a.waiting.Files {
 		waiting[f.Name] = f
 	}
-	// Drop failure memory for files that are no longer waiting so a
-	// later re-transfer of the same name can be auto-saved again.
+	// Drop failure memory for files that are no longer waiting in this
+	// profile so a later re-transfer of the same name can be auto-saved
+	// again without affecting other profiles.
 	a.autoSaveFailed.Range(func(key, _ any) bool {
-		if _, ok := waiting[key.(string)]; !ok {
+		file, ok := key.(profileFile)
+		if !ok {
 			a.autoSaveFailed.Delete(key)
+			return true
+		}
+		if file.profile == profile {
+			if _, stillWaiting := waiting[file.name]; !stillWaiting {
+				a.autoSaveFailed.Delete(key)
+			}
 		}
 		return true
 	})
 
 	skip := make(map[string]bool)
 	a.autoSaving.Range(func(key, _ any) bool {
-		if name, ok := key.(string); ok {
-			skip[name] = true
+		if file, ok := key.(profileFile); ok && file.profile == profile {
+			skip[file.name] = true
 		}
 		return true
 	})
 	a.autoSaveFailed.Range(func(key, _ any) bool {
-		if name, ok := key.(string); ok {
-			skip[name] = true
+		if file, ok := key.(profileFile); ok && file.profile == profile {
+			skip[file.name] = true
 		}
 		return true
 	})
 
-	profile := a.waiting.Profile
+	gen := a.autoSaveGen
 	for _, name := range autosave.Files(enabled, dir, a.waiting.Files, skip) {
-		if _, loaded := a.autoSaving.LoadOrStore(name, struct{}{}); loaded {
+		key := profileFile{profile: profile, name: name}
+		if _, loaded := a.autoSaving.LoadOrStore(key, struct{}{}); loaded {
 			continue
 		}
 
 		// Avoid overwriting an existing file; pick "name (1).ext", etc.
 		dest := autosave.UniquePath(dir, name)
 		go func(name, dest string) {
-			defer a.autoSaving.Delete(name)
 			f := gio.FileNewForPath(dest)
 			err := a.saveFile(context.Background(), profile, waiting[name], f)
-			gutil.IdleAdd(gutil.Obj(f).Unref)
-			// A file of a profile that isn't current anymore is saved
-			// once its profile's list arrives again.
-			if err != nil && !errors.Is(err, tsutil.ErrProfileChanged) {
-				a.autoSaveFailed.Store(name, struct{}{})
-			}
+			gutil.IdleAdd(func() {
+				gutil.Obj(f).Unref()
+				a.autoSaving.Delete(key)
+				// A file of a profile that isn't current anymore is saved
+				// once its profile's list arrives again.
+				if err == nil || errors.Is(err, tsutil.ErrProfileChanged) {
+					return
+				}
+				// Settings changed while this save was in flight: don't
+				// poison the new configuration, and try again now.
+				if a.autoSaveGen != gen {
+					a.maybeAutoSaveFiles()
+					return
+				}
+				a.autoSaveFailed.Store(key, struct{}{})
+			})
 		}(name, dest)
 	}
+}
+
+// profileFile names one profile's waiting file.
+type profileFile struct {
+	profile ipn.ProfileID
+	name    string
 }

@@ -35,6 +35,7 @@ CONSTANTS
   DirCheckedBeforeSave,    \* io:168-177 maybeAutoSaveFiles checks autosave.DirOK(dir) before saving
   DirBadDeduped,           \* io:171-174 missing dir logged only when a.autoSaveDirBad != dir
   SettingsClearFailures,   \* set:46-52 taildrop-auto-save(-dir) change calls clearAutoSaveFailures + maybeAutoSaveFiles
+  FailureGuardsStaleGen,   \* io:143,225 clearAutoSaveFailures increments autoSaveGen; stale worker retries instead of storing failed
   PrefsCancelRevertsAuto,  \* set:195-205 enabling auto-save with empty dir opens folder picker; cancel sets false
   PendingMatchBySizeOnly   \* pend:86-97 pendingDeletes.take matches apitype.WaitingFile (name+size), not arrival ID
 
@@ -59,7 +60,8 @@ VARIABLES
   waiting,        \* [ok: BOOLEAN, prof: Profiles, present: BOOLEAN, gen: Nat] (App.waiting, app:58)
   lastPushed,     \* [ok: BOOLEAN, prof: Profiles, present: BOOLEAN] mirrors Files.run's last pushed list
   pending,        \* set of [prof: Profiles, gen: Nat] (gen is ghost; code matches only prof + name/size)
-  autoSaveDirBad, \* "" | "D1" | "D2" (app:62)
+  autoSaveGen,    \* Nat: incremented by clearAutoSaveFailures (app:62, io:142)
+  autoSaveDirBad, \* "" | "D1" | "D2" (app:63)
   dirBadLogs,     \* Nat: count of unavailable-dir error logs
   dirBadLogAtDir, \* ghost: whether we already logged for current bad dir since last ok/change
 
@@ -69,12 +71,12 @@ VARIABLES
   autoSaving,     \* SUBSET (Profiles \cup {"ALL"})
   autoSaveFailed, \* SUBSET (Profiles \cup {"ALL"})
 
-  \* Main-thread IdleAdd queue: {"pending_add", prof, gen} | {"settings_changed"}
+  \* Main-thread IdleAdd queue: {"pending_add", prof, gen} | {"settings_changed"} | {"retry_autosave"}
   mainQ,
 
   \* Background workers (at most 1 per profile + 1 retry worker)
-  \* pc: "idle" | "opened" | "deleting" | "retry_del"
-  workers,        \* [Profiles -> [pc, dir, fileProf, readProf, gen, failed]]
+  \* pc: "idle" | "open" | "deleting" | "retry_del"
+  workers,        \* [Profiles -> [pc, dir, fileProf, readProf, gen, sgen, failed]]
 
   \* Ghost tracking for invariants
   savedGens,      \* set of [prof: Profiles, gen: Nat] written to disk
@@ -85,18 +87,19 @@ VARIABLES
   dupDirLog,      \* TRUE if missing dir was logged twice in a row without dir changing or recovering
   missedDirLog,   \* TRUE if a list arrived with missing dir and dirBadLogs didn't increment on first occurrence
   failedReads,    \* [Profiles -> Nat] count of failed reads per profile while same arrival stays waiting
+  failedAtCurGen, \* [Profiles -> BOOLEAN] whether a save started at the current autoSaveGen failed
   budget
 
 vars == <<
   curProf, aliveProfs, dFiles, nextGen,
   settingOn, settingDir, dirOK, prefsPicker,
-  waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs, dirBadLogAtDir,
+  waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs, dirBadLogAtDir,
   autoSaving, autoSaveFailed, mainQ, workers,
   savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-  dupDirLog, missedDirLog, failedReads, budget
+  dupDirLog, missedDirLog, failedReads, failedAtCurGen, budget
 >>
 
-IdleWorker == [pc |-> "idle", dir |-> "", fileProf |-> "A", readProf |-> "A", gen |-> 0, failed |-> FALSE]
+IdleWorker == [pc |-> "idle", dir |-> "", fileProf |-> "A", readProf |-> "A", gen |-> 0, sgen |-> 0, failed |-> FALSE]
 
 SaveKey(p) == IF SavingKeyHasProfile THEN p ELSE "ALL"
 FailKey(p) == IF FailedKeyHasProfile THEN p ELSE "ALL"
@@ -121,6 +124,7 @@ Init ==
   /\ waiting = [ok |-> FALSE, prof |-> "A", present |-> FALSE, gen |-> 0]
   /\ lastPushed = [ok |-> FALSE, prof |-> "A", present |-> FALSE]
   /\ pending = {}
+  /\ autoSaveGen = 0
   /\ autoSaveDirBad = ""
   /\ dirBadLogs = 0
   /\ dirBadLogAtDir = FALSE
@@ -136,14 +140,15 @@ Init ==
   /\ dupDirLog = FALSE
   /\ missedDirLog = FALSE
   /\ failedReads = [p \in Profiles |-> 0]
+  /\ failedAtCurGen = [p \in Profiles |-> FALSE]
   /\ budget = [switches |-> 0, failures |-> 0, settings |-> 0,
                dirFlaps |-> 0, resends |-> 0, prunes |-> 0]
 
 \* ---------------- maybeAutoSaveFiles (io:158-226) ----------------
 
 \* Computes the effect of maybeAutoSaveFiles() on the main thread given
-\* current waiting, settingOn, settingDir, dirOK, autoSaving, autoSaveFailed, workers.
-MaybeAutoSave(w, on, d, dOK, badDir, badLogged, saving, failed, ws) ==
+\* current waiting, settingOn, settingDir, dirOK, autoSaveGen, autoSaving, autoSaveFailed, workers.
+MaybeAutoSave(w, on, d, dOK, sGen, badDir, badLogged, saving, failed, ws) ==
   IF ~w.ok \/ ~Enabled(on, d)
   THEN [badDir |-> badDir, badLogged |-> badLogged, logs |-> 0,
         dupLog |-> FALSE, missLog |-> FALSE, badWrite |-> FALSE,
@@ -176,7 +181,7 @@ MaybeAutoSave(w, on, d, dOK, badDir, badLogged, saving, failed, ws) ==
            failed |-> prunedFailed,
            ws |-> IF canStart
                   THEN [ws EXCEPT ![w.prof] = [pc |-> "open", dir |-> d,
-                          fileProf |-> w.prof, readProf |-> w.prof, gen |-> w.gen, failed |-> FALSE]]
+                          fileProf |-> w.prof, readProf |-> w.prof, gen |-> w.gen, sgen |-> sGen, failed |-> FALSE]]
                   ELSE ws]
 
 \* ---------------- FileStatus arrives on main thread (app:160-180) ----------------
@@ -209,9 +214,9 @@ PushFileStatus ==
             wsAfterRetry ==
               IF canRetry
               THEN [workers EXCEPT ![curProf] = [pc |-> "retry_del", dir |-> "",
-                      fileProf |-> curProf, readProf |-> curProf, gen |-> picked.gen, failed |-> FALSE]]
+                      fileProf |-> curProf, readProf |-> curProf, gen |-> picked.gen, sgen |-> autoSaveGen, failed |-> FALSE]]
               ELSE workers
-            res == MaybeAutoSave(newW, settingOn, settingDir, dirOK,
+            res == MaybeAutoSave(newW, settingOn, settingDir, dirOK, autoSaveGen,
                                  autoSaveDirBad, dirBadLogAtDir,
                                  savingAfterRetry, autoSaveFailed, wsAfterRetry)
         IN
@@ -226,8 +231,8 @@ PushFileStatus ==
         /\ autoSaveFailed' = res.failed
         /\ workers' = res.ws
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, settingDir,
-                 dirOK, prefsPicker, mainQ, savedGens, wrongSave, uncheckedDel,
-                 wrongPendingDel, failedReads, budget>>
+                 dirOK, prefsPicker, autoSaveGen, mainQ, savedGens, wrongSave, uncheckedDel,
+                 wrongPendingDel, failedReads, failedAtCurGen, budget>>
 
 \* ---------------- Background saveFile steps (io:49-95, files:93-122) ----------------
 
@@ -246,27 +251,32 @@ WorkerOpenAndWrite(p) ==
         /\ curProf # w.fileProf
         /\ workers' = [workers EXCEPT ![p] = IdleWorker]
         /\ autoSaving' = autoSaving \ {sk}
-        /\ UNCHANGED <<dFiles, autoSaveFailed, savedGens, wrongSave, failedReads, budget>>
+        /\ UNCHANGED <<dFiles, autoSaveFailed, mainQ, savedGens, wrongSave, failedReads, failedAtCurGen, budget>>
      \/ \* Read/write succeeds on curProf's file
         /\ (curProf = w.fileProf \/ ~OpenChecksProfile)
         /\ cur.present
         /\ savedGens' = savedGens \cup {[prof |-> curProf, gen |-> cur.gen]}
         /\ wrongSave' = (wrongSave \/ (curProf # w.fileProf))
         /\ workers' = [workers EXCEPT ![p] = [@ EXCEPT !.pc = "deleting", !.readProf = curProf, !.gen = cur.gen]]
-        /\ UNCHANGED <<dFiles, autoSaving, autoSaveFailed, failedReads, budget>>
-     \/ \* Read/write fails (non-ErrProfileChanged error): mark autoSaveFailed (io:221-223)
+        /\ UNCHANGED <<dFiles, autoSaving, autoSaveFailed, mainQ, failedReads, failedAtCurGen, budget>>
+     \/ \* Read/write fails (non-ErrProfileChanged error): mark autoSaveFailed or retry if stale gen (io:221-235)
         /\ (curProf = w.fileProf \/ ~OpenChecksProfile)
         /\ cur.present
         /\ budget.failures < MaxFailures
         /\ budget' = [budget EXCEPT !.failures = @ + 1]
         /\ workers' = [workers EXCEPT ![p] = IdleWorker]
         /\ autoSaving' = autoSaving \ {sk}
-        /\ autoSaveFailed' = IF FailedStoredOnFail THEN autoSaveFailed \cup {fk} ELSE autoSaveFailed
         /\ failedReads' = [failedReads EXCEPT ![p] = @ + 1]
+        /\ IF FailureGuardsStaleGen /\ w.sgen # autoSaveGen
+           THEN /\ mainQ' = Append(mainQ, [kind |-> "retry_autosave"])
+                /\ UNCHANGED <<autoSaveFailed, failedAtCurGen>>
+           ELSE /\ autoSaveFailed' = IF FailedStoredOnFail THEN autoSaveFailed \cup {fk} ELSE autoSaveFailed
+                /\ failedAtCurGen' = IF w.sgen = autoSaveGen THEN [failedAtCurGen EXCEPT ![p] = TRUE] ELSE failedAtCurGen
+                /\ UNCHANGED mainQ
         /\ UNCHANGED <<dFiles, savedGens, wrongSave>>
   /\ UNCHANGED <<curProf, aliveProfs, nextGen, settingOn, settingDir, dirOK,
-                 prefsPicker, waiting, lastPushed, pending, autoSaveDirBad,
-                 dirBadLogs, dirBadLogAtDir, mainQ, uncheckedDel, wrongPendingDel,
+                 prefsPicker, waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad,
+                 dirBadLogs, dirBadLogAtDir, uncheckedDel, wrongPendingDel,
                  badDirWrite, dupDirLog, missedDirLog>>
 
 \* Step 2: deleteSaved -> Files.Delete (io:82-91, io:101-107, files:116-122).
@@ -296,9 +306,9 @@ WorkerDelete(p) ==
                 /\ wrongPendingDel' = (wrongPendingDel \/ unsavedTarget)
                 /\ UNCHANGED mainQ
   /\ UNCHANGED <<curProf, aliveProfs, nextGen, settingOn, settingDir, dirOK,
-                 prefsPicker, waiting, lastPushed, pending, autoSaveDirBad,
+                 prefsPicker, waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad,
                  dirBadLogs, dirBadLogAtDir, autoSaveFailed, savedGens, wrongSave,
-                 badDirWrite, dupDirLog, missedDirLog, failedReads, budget>>
+                 badDirWrite, dupDirLog, missedDirLog, failedReads, failedAtCurGen, budget>>
 
 \* ---------------- Main-thread IdleAdd callbacks ----------------
 
@@ -309,16 +319,34 @@ MainRunsIdle ==
      /\ mainQ' = Tail(mainQ)
      /\ IF ev.kind = "pending_add"
         THEN /\ pending' = pending \cup {[prof |-> ev.prof, gen |-> ev.gen]}
-             /\ UNCHANGED <<autoSaveDirBad, dirBadLogs, dirBadLogAtDir, dupDirLog,
-                            missedDirLog, badDirWrite, autoSaving, autoSaveFailed, workers>>
+             /\ UNCHANGED <<autoSaveGen, autoSaveDirBad, dirBadLogs, dirBadLogAtDir, dupDirLog,
+                            missedDirLog, badDirWrite, autoSaving, autoSaveFailed, workers, failedAtCurGen>>
+        ELSE IF ev.kind = "retry_autosave"
+        THEN /\ LET res == MaybeAutoSave(waiting, settingOn, settingDir, dirOK, autoSaveGen,
+                                         autoSaveDirBad, dirBadLogAtDir,
+                                         autoSaving, autoSaveFailed, workers)
+                IN
+                /\ autoSaveDirBad' = res.badDir
+                /\ dirBadLogAtDir' = res.badLogged
+                /\ dirBadLogs' = dirBadLogs + res.logs
+                /\ dupDirLog' = (dupDirLog \/ res.dupLog)
+                /\ missedDirLog' = (missedDirLog \/ res.missLog)
+                /\ badDirWrite' = (badDirWrite \/ res.badWrite)
+                /\ autoSaving' = res.saving
+                /\ autoSaveFailed' = res.failed
+                /\ workers' = res.ws
+                /\ UNCHANGED <<pending, autoSaveGen, failedAtCurGen>>
         ELSE \* "settings_changed" (set:46-52): clearAutoSaveFailures + maybeAutoSaveFiles
-             /\ LET clearedFailed == IF SettingsClearFailures THEN {} ELSE autoSaveFailed
+             /\ LET nextSGen == IF SettingsClearFailures /\ FailureGuardsStaleGen THEN autoSaveGen + 1 ELSE autoSaveGen
+                    clearedFailed == IF SettingsClearFailures THEN {} ELSE autoSaveFailed
                     clearedBad == IF SettingsClearFailures THEN "" ELSE autoSaveDirBad
                     clearedBadLog == IF SettingsClearFailures THEN FALSE ELSE dirBadLogAtDir
-                    res == MaybeAutoSave(waiting, settingOn, settingDir, dirOK,
+                    res == MaybeAutoSave(waiting, settingOn, settingDir, dirOK, nextSGen,
                                          clearedBad, clearedBadLog,
                                          autoSaving, clearedFailed, workers)
                 IN
+                /\ autoSaveGen' = nextSGen
+                /\ failedAtCurGen' = IF SettingsClearFailures THEN [p \in Profiles |-> FALSE] ELSE failedAtCurGen
                 /\ autoSaveDirBad' = res.badDir
                 /\ dirBadLogAtDir' = res.badLogged
                 /\ dirBadLogs' = dirBadLogs + res.logs
@@ -344,10 +372,10 @@ SwitchProfile ==
        /\ lastPushed' = [ok |-> FALSE, prof |-> p, present |-> FALSE]
   /\ budget' = [budget EXCEPT !.switches = @ + 1]
   /\ UNCHANGED <<aliveProfs, dFiles, nextGen, settingOn, settingDir, dirOK,
-                 prefsPicker, waiting, pending, autoSaveDirBad,
+                 prefsPicker, waiting, pending, autoSaveGen, autoSaveDirBad,
                  dirBadLogs, dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ,
                  workers, savedGens, wrongSave, uncheckedDel, wrongPendingDel,
-                 badDirWrite, dupDirLog, missedDirLog, failedReads>>
+                 badDirWrite, dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* A waiting file in some profile is taken externally and resent under same name & size.
 ResendFile ==
@@ -358,9 +386,10 @@ ResendFile ==
        /\ dFiles' = [dFiles EXCEPT ![p] = [present |-> TRUE, gen |-> nextGen]]
        /\ nextGen' = nextGen + 1
        /\ failedReads' = [failedReads EXCEPT ![p] = 0]
+       /\ failedAtCurGen' = [failedAtCurGen EXCEPT ![p] = FALSE]
   /\ budget' = [budget EXCEPT !.resends = @ + 1]
   /\ UNCHANGED <<curProf, aliveProfs, settingOn, settingDir, dirOK, prefsPicker,
-                 waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs,
+                 waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
                  dupDirLog, missedDirLog>>
@@ -375,10 +404,10 @@ FlapDir ==
   /\ lastPushed' = [ok |-> FALSE, prof |-> curProf, present |-> FALSE]
   /\ budget' = [budget EXCEPT !.dirFlaps = @ + 1]
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, settingDir,
-                 prefsPicker, waiting, pending, autoSaveDirBad, dirBadLogs,
+                 prefsPicker, waiting, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* User changes auto-save directory in settings (set:46-52).
 ChangeAutoSaveDir ==
@@ -389,10 +418,10 @@ ChangeAutoSaveDir ==
   /\ mainQ' = Append(mainQ, [kind |-> "settings_changed"])
   /\ budget' = [budget EXCEPT !.settings = @ + 1]
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, dirOK,
-                 prefsPicker, waiting, lastPushed, pending, autoSaveDirBad,
+                 prefsPicker, waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad,
                  dirBadLogs, dirBadLogAtDir, autoSaving, autoSaveFailed, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* Non-current profile is deleted in tailscaled and ProfileStatus prunes pending (app:185, pend:106-114).
 \* Only triggers once no worker is still saving/deleting for that profile (or after settle) so we test prune itself.
@@ -408,10 +437,10 @@ DeleteOtherProfile ==
                      ELSE pending
   /\ budget' = [budget EXCEPT !.prunes = @ + 1]
   /\ UNCHANGED <<curProf, dFiles, nextGen, settingOn, settingDir, dirOK,
-                 prefsPicker, waiting, lastPushed, autoSaveDirBad, dirBadLogs,
+                 prefsPicker, waiting, lastPushed, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* ---------------- Preferences auto-save toggle & folder picker (set:154-205) ----------------
 
@@ -428,10 +457,10 @@ PrefsToggleAutoSave ==
           \* set:195-205: enabling with empty dir opens folder picker
           /\ prefsPicker' = IF settingDir = "" THEN "picking_on_enable" ELSE "idle"
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingDir, dirOK,
-                 waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs,
+                 waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* User clicks folder button while auto-save is active (set:156-160, 189-191).
 PrefsClickFolder ==
@@ -441,11 +470,11 @@ PrefsClickFolder ==
   /\ budget.settings < MaxSettings
   /\ budget' = [budget EXCEPT !.settings = @ + 1]
   /\ prefsPicker' = "picking_change"
-  /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, settingDir,
-                 dirOK, waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs,
+  /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, settingDir, dirOK,
+                 waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen>>
 
 \* Folder picker completes with a chosen folder (set:183-185).
 PrefsPickFolder ==
@@ -454,10 +483,10 @@ PrefsPickFolder ==
   /\ \E d \in {"D1", "D2"} : settingDir' = d
   /\ prefsPicker' = "idle"
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingOn, dirOK,
-                 waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs,
+                 waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads, budget>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen, budget>>
 
 \* Folder picker is cancelled/dismissed (set:174-182, 202-204).
 PrefsCancelFolder ==
@@ -468,10 +497,10 @@ PrefsCancelFolder ==
      ELSE UNCHANGED settingOn
   /\ prefsPicker' = "idle"
   /\ UNCHANGED <<curProf, aliveProfs, dFiles, nextGen, settingDir, dirOK,
-                 waiting, lastPushed, pending, autoSaveDirBad, dirBadLogs,
+                 waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad, dirBadLogs,
                  dirBadLogAtDir, autoSaving, autoSaveFailed, mainQ, workers,
                  savedGens, wrongSave, uncheckedDel, wrongPendingDel, badDirWrite,
-                 dupDirLog, missedDirLog, failedReads, budget>>
+                 dupDirLog, missedDirLog, failedReads, failedAtCurGen, budget>>
 
 Next ==
   \/ PushFileStatus
@@ -513,18 +542,19 @@ NoWrongSave == ~wrongSave
 \* 2. No delete hits another profile without passing Files.Delete's check.
 NoUncheckedWrongDelete == ~uncheckedDel
 
-\* 3. With auto-save enabled, a usable dir, and no failure recorded for curProf,
-\* once settled the current profile's waiting file has been saved and deleted.
+\* 3. With auto-save enabled, a usable dir, and no failure recorded at the current
+\* autoSaveGen for curProf, once settled the current profile's waiting file has
+\* been saved and deleted.
 AutoSaveCompletes ==
   (Part = "autosave" /\ Settled /\ Enabled(settingOn, settingDir) /\ dirOK[settingDir] /\
-   failedReads[curProf] = 0) =>
+   ~failedAtCurGen[curProf]) =>
     ~dFiles[curProf].present
 
 \* 4. A failed auto-save in one profile never blocks auto-saving a same-named file
 \* in another profile (autoSaveFailed must be scoped per profile, not filename-only).
 FailureScopedToProfile ==
   (Part = "autosave" /\ Settled /\ Enabled(settingOn, settingDir) /\ dirOK[settingDir] /\
-   failedReads[curProf] = 0) =>
+   ~failedAtCurGen[curProf]) =>
     ~dFiles[curProf].present
 
 \* 5. After an auto-save fails for an arrival, it is not retried while the same

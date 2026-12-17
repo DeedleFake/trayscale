@@ -59,7 +59,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-gio
 | `ReleaseChecksStop` | `release` only drops the `AfterFunc` ref when `stop()` returns true, then drops the caller's ref | `NoUseAfterFree` |
 | `ReaderCloseIdempotent` | `StreamReader.Close` returns `nil` when `r.s == nil` | `ReaderCloseIdempotentInv` |
 | `ReaderCloseClearsStream` | `StreamReader.Close` sets `r.s = nil` after `r.s.Unref()` | `ReaderCloseIdempotentInv` |
-| `WriterCloseIdempotent` | `StreamWriter.Close` returns `nil` when `w.s == nil` (currently `FALSE` on `master`) | `WriterCloseIdempotentInv` |
+| `WriterCloseIdempotent` | `StreamWriter.Close` returns `nil` when `w.s == nil` and clears `w.s` | `WriterCloseIdempotentInv` |
 | `FileInitErrorCloses` | `gioFS.Open` calls `file.Close()` when `file.init` returns an error | `NoRefLeak` |
 | `FileCloseDropsGFile` | `file.Close` unrefs and nils `file.file` | `NoRefLeak` |
 | `FileCloseIdempotent` | `file.Close` checks and nils `stream`, `children`, and `release` | `NoUseAfterFree` |
@@ -73,7 +73,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-gio
 | Part / Actions | Code |
 |---|---|
 | `cancellable`: `CtxCancels`, `AfterFuncRuns`, `CallerReleases` | `Cancellable` (`internal/giofs/stream.go:10-35`) |
-| `stream`: `StreamCloseOnce`, `StreamCloseAgain` | `StreamReader.Close`, `StreamWriter.Close` (`internal/giofs/stream.go:55-120`) |
+| `stream`: `StreamCloseOnce`, `StreamCloseAgain` | `StreamReader.Close`, `StreamWriter.Close` (`internal/giofs/stream.go:55-124`) |
 | `file`: `FileOpen`, `FileRead`, `FileClose` | `gioFS.Open`, `file.init`, `file.Read`, `file.ReadDir`, `file.Close` (`internal/giofs/giofs.go`) |
 | `dir`: `DirStart`, `DirCallerUnrefs`, `DirCtxCancel`, `DirGoroutineExit` | `dirReader` (`internal/giofs/reader.go`) |
 
@@ -84,7 +84,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-gio
 
 ## Findings
 
-1. **`WriterCloseIdempotentInv` (known finding, `stream`):** `StreamWriter.Close()` (`internal/giofs/stream.go:113-119`), unlike `StreamReader.Close()`, does not check `if w.s == nil { return nil }` and does not nil `w.s` or `w.c` after closing/unreffing. Calling `Close()` twice (as standard with `defer f.Close()` plus an explicit `if err := f.Close()`) calls `w.s.Close`, `w.s.Unref()`, and `w.c()` a second time, double-unreffing both `GOutputStream` and `GCancellable`.
+None; all properties pass across `cancellable`, `stream`, `file`, and `dir`.
 
 ## Coverage
 

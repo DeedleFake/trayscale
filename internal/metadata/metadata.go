@@ -41,11 +41,15 @@ func ReleaseNotes() (string, string) {
 	file := must(trayscale.Assets().Open(AppID + ".metainfo.xml"))
 	defer file.Close()
 
+	return parseReleaseNotes(file)
+}
+
+func parseReleaseNotes(r io.Reader) (string, string) {
 	var release string
 	var description bool
 	var buf strings.Builder
 loop:
-	for t, err := range tokens(xml.NewDecoder(file)) {
+	for t, err := range tokens(xml.NewDecoder(r)) {
 		must(t, err)
 
 		switch t := t.(type) {
@@ -60,7 +64,13 @@ loop:
 				continue
 			}
 		case xml.EndElement:
-			if release != "" && t.Name.Local == "description" {
+			if t.Name.Local == "description" {
+				description = false
+				if release != "" {
+					break loop
+				}
+			}
+			if release != "" && t.Name.Local == "release" {
 				break loop
 			}
 		}

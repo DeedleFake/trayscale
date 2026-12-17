@@ -21,11 +21,8 @@ DIR_PROPS=(DirMissingSavesNothing DirBadLoggedOnce AutoSaveCompletes)
 RESEND_PROPS=(NoWrongSave NoUncheckedWrongDelete PendingRetried PendingDeletesOnlySaved)
 PREFS_PROPS=(PrefsNeverHalfConfigured)
 
-# Known findings on current master: PROPERTY@RUN:OVERRIDES
+# Known findings on current branch: PROPERTY@RUN:OVERRIDES
 KNOWN_FINDINGS=(
-  "AutoSaveCompletes@core:FailedKeyHasProfile=TRUE,SavingKeyHasProfile=TRUE,MaxSettings=0"
-  "FailureScopedToProfile@core:FailedKeyHasProfile=TRUE,SavingKeyHasProfile=TRUE,MaxSettings=0"
-  "PendingRetried@resend:SavingKeyHasProfile=TRUE"
   "PendingDeletesOnlySaved@resend:PendingMatchBySizeOnly=FALSE"
 )
 
@@ -91,14 +88,22 @@ flag RetriesPending "$(all \
 flag PrunesDeletedProfiles "$(all \
   "$(anchor $APP 'case \*tsutil\.ProfileStatus:(?:(?!\n\tcase ).)*?a\.pending\.prune\(status\.Profiles\)')" \
   "$(anchor $PEND 'func \(p \*pendingDeletes\) prune\(profiles \[\]ipn\.LoginProfile\) \{'"$FUNC_BODY"'slices\.DeleteFunc')")"
-# TRUE only if autoSaveFailed / autoSaving use a composite profile+name key instead of bare string name.
-flag FailedKeyHasProfile "$(anchor $IO 'a\.autoSaveFailed\.Store\([^,\n]*profile[^,\n]*,')"
-flag SavingKeyHasProfile "$(anchor $IO 'a\.autoSaving\.LoadOrStore\([^,\n]*profile[^,\n]*,')"
-flag FailedStoredOnFail "$(anchor $IO 'if err != nil && !errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*a\.autoSaveFailed\.Store\(')"
-flag FailedPrunedWhenGone "$(anchor $IO 'a\.autoSaveFailed\.Range\(func\(key, _ any\) bool \{\s*if _, ok := waiting\[')"
+# TRUE when autoSaveFailed / autoSaving use a composite profileFile key instead of bare string name.
+flag FailedKeyHasProfile "$(all \
+  "$(anchor $IO 'key := profileFile\{profile: profile, name: name\}'"$FUNC_BODY"'a\.autoSaveFailed\.Store\(key,')" \
+  "$(anchor $IO 'if file, ok := key\.\(profileFile\); ok && file\.profile == profile \{\s*skip\[file\.name\] = true')")"
+flag SavingKeyHasProfile "$(all \
+  "$(anchor $IO 'key := profileFile\{profile: status\.Profile, name: file\.Name\}\s*if _, loaded := a\.autoSaving\.LoadOrStore\(key,')" \
+  "$(anchor $IO 'key := profileFile\{profile: profile, name: name\}\s*if _, loaded := a\.autoSaving\.LoadOrStore\(key,')" \
+  "$(anchor $IO 'a\.autoSaving\.Range\(func\(key, _ any\) bool \{\s*if file, ok := key\.\(profileFile\); ok && file\.profile == profile \{')")"
+flag FailedStoredOnFail "$(anchor $IO 'if err == nil \|\| errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*return\s*\}'"$FUNC_BODY"'a\.autoSaveFailed\.Store\(key,')"
+flag FailedPrunedWhenGone "$(anchor $IO 'a\.autoSaveFailed\.Range\(func\(key, _ any\) bool \{'"$FUNC_BODY"'if file\.profile == profile \{\s*if _, stillWaiting := waiting\[file\.name\]; !stillWaiting \{\s*a\.autoSaveFailed\.Delete\(key\)')"
 flag DirCheckedBeforeSave "$(anchor $IO 'if err := autosave\.DirOK\(dir\); err != nil \{')"
 flag DirBadDeduped "$(anchor $IO 'if a\.autoSaveDirBad != dir \{\s*a\.autoSaveDirBad = dir\s*slog\.Error\("taildrop auto-save directory unavailable"')"
 flag SettingsClearFailures "$(anchor $SET 'case "taildrop-auto-save", "taildrop-auto-save-dir":\s*gutil\.IdleAdd\(func\(\) \{(?:\s*\/\/[^\n]*)*\s*a\.clearAutoSaveFailures\(\)\s*a\.maybeAutoSaveFiles\(\)')"
+flag FailureGuardsStaleGen "$(all \
+  "$(anchor $IO 'func \(a \*App\) clearAutoSaveFailures\(\) \{\s*a\.autoSaveGen\+\+')" \
+  "$(anchor $IO 'if a\.autoSaveGen != gen \{\s*a\.maybeAutoSaveFiles\(\)\s*return')")"
 flag PrefsCancelRevertsAuto "$(anchor $SET 'selectFolder\(func\(\) \{\s*a\.settings\.SetBoolean\("taildrop-auto-save", false\)\s*\}\)')"
 # TRUE while pendingDeletes.take matches only apitype.WaitingFile (Name + Size).
 flag PendingMatchBySizeOnly "$(anchor $PEND 'slices\.Contains\(waiting, d\.File\)')"

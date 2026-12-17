@@ -7,12 +7,8 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 PROPERTIES=(GroupedByCountry SearchListsMatches EmptyOnlyWithoutMatches StackPageFollowsExitNode RevealFocusesVisibleRow EditedNodeRegrouped EditedNodeResearched)
 
-# Known findings on current master: PROPERTY:OVERRIDES
-KNOWN_FINDINGS=(
-  "EditedNodeRegrouped:UpdateMovesEditedCountry=TRUE,UpdateResearchesEdited=TRUE"
-  "EditedNodeResearched:UpdateMovesEditedCountry=TRUE,UpdateResearchesEdited=TRUE"
-  "RevealFocusesVisibleRow:RevealChecksNotSearching=TRUE"
-)
+# Known findings on current branch: PROPERTY:OVERRIDES
+KNOWN_FINDINGS=()
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
@@ -53,22 +49,31 @@ FLAG_NAMES=()
 flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
 
 flag UpdateSweepsMissing "$(anchor $MV 'for id, row := range page\.exitNodes \{\s*if row\.seen != gen \{\s*delete\(page\.exitNodes, id\)\s*page\.removeNodeRow\(row\)')"
-flag RemoveDropsEmptyCountry "$(anchor $MV 'if page\.countryHasNodes\(node\.country\) \{\s*return\s*\}\s*if loc := page\.locations\[node\.country\]; loc != nil \{'"$FUNC_BODY"'page\.LocationList\.Remove\(&loc\.Widget\)')"
+flag RemoveDropsEmptyCountry "$(all \
+  "$(anchor $MV 'func \(page \*MullvadPage\) removeNodeRow\('"$FUNC_BODY"'page\.removeEmptyLocation\(node\.country\)')" \
+  "$(anchor $MV 'func \(page \*MullvadPage\) removeEmptyLocation\('"$FUNC_BODY"'if page\.countryHasNodes\(code\) \{\s*return\s*\}\s*if loc := page\.locations\[code\]; loc != nil \{'"$FUNC_BODY"'page\.LocationList\.Remove\(&loc\.Widget\)')")"
 flag UpdateClearsOldCountry "$(anchor $MV 'if page\.activeCountry != exitNodeCountryCode \{\s*if old := page\.locations\[page\.activeCountry\]; old != nil \{\s*old\.SetSubtitle\(""\)')"
-flag UpdateMovesEditedCountry "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?row\.country\s*=')"
-flag UpdateResearchesEdited "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?nodesChanged\s*=\s*true')"
+flag UpdateMovesEditedCountry "$(all \
+  "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?page\.moveNodeRow\(row, loc\)')" \
+  "$(anchor $MV 'func \(page \*MullvadPage\) moveNodeRow\('"$FUNC_BODY"'node\.country = loc\.CountryCode\(\)'"$FUNC_BODY"'page\.removeEmptyLocation\(old\)')")"
+flag UpdateResearchesEdited "$(all \
+  "$(anchor $MV 'else if row\.peer != peer \{(?:(?!\n\t\t\}).)*?if wasMatch := row\.match; page\.searchNode\(row\) != wasMatch \{\s*matchChanged = true')" \
+  "$(anchor $MV 'if nodesChanged \|\| matchChanged \{\s*page\.applySearch\(\)')")"
 flag ApplySearchFlattens "$(all \
-  "$(anchor $MV 'func \(page \*MullvadPage\) applySearch\(\) \{'"$FUNC_BODY"'page\.setNodeFlat\(node, searching\)')" \
+  "$(anchor $MV 'func \(page \*MullvadPage\) applySearch\(\) \{'"$FUNC_BODY"'page\.searchNode\(node\)')" \
+  "$(anchor $MV 'func \(page \*MullvadPage\) searchNode\('"$FUNC_BODY"'page\.setNodeFlat\(node, searching\)')" \
   "$(anchor $MV 'func \(page \*MullvadPage\) setNodeFlat\('"$FUNC_BODY"'page\.LocationList\.Append\(&node\.row\.Widget\)'"$FUNC_BODY"'loc\.AddRow\(&node\.row\.Widget\)')")"
 flag ApplySearchLongTitle "$(anchor $MV 'func \(page \*MullvadPage\) setNodeTitle\('"$FUNC_BODY"'if searching \{\s*title = mullvadLongLocationName\(loc\)')"
-flag ApplySearchShowsEmpty "$(anchor $MV 'empty := searching && !anyMatch\s*if page\.empty != empty \{\s*page\.empty = empty\s*page\.LocationList\.SetVisible\(!empty\)\s*page\.EmptyLabel\.SetVisible\(empty\)')"
+flag ApplySearchShowsEmpty "$(anchor $MV 'empty := page\.searching\(\) && !anyMatch\s*if page\.empty != empty \{\s*page\.empty = empty\s*page\.LocationList\.SetVisible\(!empty\)\s*page\.EmptyLabel\.SetVisible\(empty\)')"
 flag UpdateSetsStackChrome "$(all \
   "$(anchor $MV 'if page\.stackTitle != title \{\s*page\.stackTitle = title\s*if page\.stackPage != nil \{\s*page\.stackPage\.SetTitle\(title\)')" \
   "$(anchor $MV 'if page\.needsAttention != needsAttention \{\s*page\.needsAttention = needsAttention\s*if page\.stackPage != nil \{\s*page\.stackPage\.SetNeedsAttention\(needsAttention\)')")"
 flag RevealClearsSearch "$(anchor $MV 'func \(page \*MullvadPage\) Reveal\('"$FUNC_BODY"'if page\.searching\(\) \{\s*page\.SearchEntry\.SetText\(""\)\s*page\.setQuery\(""\)')"
 flag RevealExpandsCountry "$(anchor $MV 'if loc := page\.locations\[node\.country\]; loc != nil && !node\.flat && !loc\.GetExpanded\(\) \{\s*loc\.SetExpanded\(true\)'"$FUNC_BODY"'gutil\.TimeoutAdd\(expanderRevealDelay, focus\)')"
-flag RevealChecksBeforeFocus "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] == node \{\s*node\.row\.GrabFocus\(\)')"
-flag RevealChecksNotSearching "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] == node && !page\.searching\(\) \{')"
+flag RevealChecksBeforeFocus "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] != node')"
+flag RevealChecksNotSearching "$(all \
+  "$(anchor $MV 'focus := func\(\) \{\s*if page\.exitNodes\[id\] != node \|\| page\.searching\(\) \{\s*return\s*\}')" \
+  "$(anchor $MV 'if loc := page\.locations\[node\.country\]; loc == nil \|\| !loc\.GetExpanded\(\) \{\s*return\s*\}')")"
 
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do

@@ -56,27 +56,28 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-aut
 | `SaveDefersDelete` | `deleteSaved` queues `a.pending.add(profile, file)` on `ErrProfileChanged` | `PendingRetried` |
 | `RetriesPending` | `App.update` `FileStatus` calls `a.retryPendingDeletes(status)` before `a.maybeAutoSaveFiles()` | `PendingRetried` |
 | `PrunesDeletedProfiles` | `App.update` `ProfileStatus` calls `a.pending.prune(status.Profiles)` | `PendingPrunedOnProfileDelete` |
-| `FailedKeyHasProfile` | `autoSaveFailed` keyed by profile + filename (currently `FALSE` on `master`) | `FailureScopedToProfile`, `AutoSaveCompletes` |
-| `SavingKeyHasProfile` | `autoSaving` keyed by profile + filename (currently `FALSE` on `master`) | `AutoSaveCompletes`, `PendingRetried` |
+| `FailedKeyHasProfile` | `autoSaveFailed` keyed by `profileFile{profile, name}` | `FailureScopedToProfile`, `AutoSaveCompletes` |
+| `SavingKeyHasProfile` | `autoSaving` keyed by `profileFile{profile, name}` | `AutoSaveCompletes`, `PendingRetried` |
 | `FailedStoredOnFail` | `maybeAutoSaveFiles` stores into `autoSaveFailed` on non-`ErrProfileChanged` error | `FailedSaveNotRetried` |
-| `FailedPrunedWhenGone` | `maybeAutoSaveFiles` deletes vanished filenames from `autoSaveFailed` | `AutoSaveCompletes` |
+| `FailedPrunedWhenGone` | `maybeAutoSaveFiles` deletes vanished filenames for the active profile from `autoSaveFailed` | `AutoSaveCompletes` |
 | `DirCheckedBeforeSave` | `maybeAutoSaveFiles` calls `autosave.DirOK(dir)` before starting workers | `DirMissingSavesNothing` |
 | `DirBadDeduped` | `maybeAutoSaveFiles` logs once per bad `a.autoSaveDirBad` path | `DirBadLoggedOnce` |
 | `SettingsClearFailures` | `settings.go` clears `autoSaveFailed` and calls `maybeAutoSaveFiles()` on auto-save setting change | `AutoSaveCompletes` |
+| `FailureGuardsStaleGen` | `clearAutoSaveFailures` increments `a.autoSaveGen`, and failing workers whose `gen` no longer matches retry via `maybeAutoSaveFiles()` instead of storing into `autoSaveFailed` | `AutoSaveCompletes` |
 | `PrefsCancelRevertsAuto` | `settings.go` reverts `taildrop-auto-save` to `false` when folder chooser is cancelled | `PrefsNeverHalfConfigured` |
-| `PendingMatchBySizeOnly` | `pendingDeletes.take` matches `apitype.WaitingFile` (name + size only, currently `TRUE` on `master`) | `PendingDeletesOnlySaved` |
+| `PendingMatchBySizeOnly` | `pendingDeletes.take` matches `apitype.WaitingFile` (name + size only, currently `TRUE`) | `PendingDeletesOnlySaved` |
 
 ## Where the model comes from
 
 | Model action | Code |
 |---|---|
-| `FilesPoll`, `MainDeliverFiles` | `internal/tsutil/files.go` pushing `FileStatus` and `App.update` (`internal/ui/app.go:160-180`) calling `retryPendingDeletes` then `maybeAutoSaveFiles` (`internal/ui/io.go:100-235`) |
-| `WorkerOpen`, `WorkerCopyAndDelete`, `WorkerFinish` | `App.saveFile`, `App.deleteSaved`, `maybeAutoSaveFiles` goroutines (`internal/ui/io.go:10-235`) and `Files.Open`/`Files.Delete` (`internal/tsutil/files.go:79-119`) |
+| `FilesPoll`, `MainDeliverFiles` | `internal/tsutil/files.go` pushing `FileStatus` and `App.update` (`internal/ui/app.go:160-185`) calling `retryPendingDeletes` then `maybeAutoSaveFiles` (`internal/ui/io.go:100-245`) |
+| `WorkerOpen`, `WorkerCopyAndDelete`, `WorkerFinish` | `App.saveFile`, `App.deleteSaved`, `maybeAutoSaveFiles` goroutines (`internal/ui/io.go:10-245`) and `Files.Open`/`Files.Delete` (`internal/tsutil/files.go:79-119`) |
 | `SwitchProfile` | Profile change on tailscaled resetting `Files` poll baseline |
 | `ChangeSettings`, `MainClearFailures` | `taildrop-auto-save` / `taildrop-auto-save-dir` GSettings handlers (`internal/ui/settings.go:46-52`) |
 | `DirFlap` | Filesystem availability changes checked by `autosave.DirOK` (`internal/autosave/autosave.go`) |
 | `ResendSameSize` | A peer sending a new file with the same name and byte size after an outside delete |
-| `DeleteOtherProfile` | `ProfileStatus` calling `a.pending.prune` (`internal/ui/app.go:185`, `internal/ui/pending.go:108-120`) |
+| `DeleteOtherProfile` | `ProfileStatus` calling `a.pending.prune` (`internal/ui/app.go:190`, `internal/ui/pending.go:108-120`) |
 | `PrefsToggleAuto`, `PrefsPickFolder`, `PrefsCancelFolder` | Preferences `Auto-save` switch and folder chooser callback (`internal/ui/settings.go:165-195`) |
 
 ## Bounds and assumptions
@@ -88,11 +89,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-aut
 
 ## Findings
 
-1. **`FailureScopedToProfile` (known finding, `core`):** `App.autoSaveFailed` (`internal/ui/io.go:222`) is keyed by bare filename `name` instead of `(profile, name)`. If auto-saving `"x"` fails on `pA`, switching to `pB` sees `"x"` in `autoSaveFailed` and silently skips auto-saving `pB`'s `"x"`.
-2. **`AutoSaveCompletes` & `PendingRetried` (known findings, `core` and `resend`):**
-   - `App.autoSaving` (`internal/ui/io.go:117, 208`) is also keyed by bare filename `name`. If `pA`'s save or pending-delete goroutine for `"x"` is still in flight when switching to `pB` (or back to `pA`), `maybeAutoSaveFiles` / `retryPendingDeletes` sees `"x"` in `autoSaving` and skips or re-queues it; once the other goroutine finishes, subsequent polls see `"x"` unchanged and never push again, leaving `"x"` unsaved or undeleted.
-   - `clearAutoSaveFailures()` (`internal/ui/settings.go:46-52`) can run while a save to the previous failing directory is still in flight; when that worker finishes and returns an error, `io.go:222` stores `name` into `autoSaveFailed`, poisoning the newly chosen directory.
-3. **`PendingDeletesOnlySaved` (known finding, `resend`):** `pendingDeletes.take` (`internal/ui/pending.go:93`) matches `apitype.WaitingFile` (filename and byte size only, because Tailscale's LocalAPI carries no content hash or ID). If `"x"` was saved on `pA`, deferred across a switch to `pB`, deleted outside Trayscale on `pA`, and replaced by a new file `"x"` of the same size before returning to `pA`, `retryPendingDeletes` deletes the new file unsaved.
+1. **`PendingDeletesOnlySaved` (known finding, `resend`):** `pendingDeletes.take` (`internal/ui/pending.go:93`) matches `apitype.WaitingFile` (filename and byte size only, because Tailscale's LocalAPI carries no content hash or ID). If `"x"` was saved on `pA`, deferred across a switch to `pB`, deleted outside Trayscale on `pA`, and replaced by a new file `"x"` of the same size before returning to `pA`, `retryPendingDeletes` deletes the new file unsaved.
 
 ## Coverage
 

@@ -15,12 +15,8 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 MODELED_TAILSCALE=v1.106.0
 
 # Properties the current code is known to break, as PROPERTY:CONTROL_OVERRIDES.
-KNOWN_FINDINGS=(
-  "OfflineIdleAndCleared:OfflineIgnoresFiles=TRUE"
-)
-AUX_APP_FINDINGS=(
-  "SpinnerShownOnOpen:ActivateSyncsSpinner=TRUE"
-)
+KNOWN_FINDINGS=()
+AUX_APP_FINDINGS=()
 
 PROPERTIES=(OfflineIdleAndCleared NeedsAuthPromptsLogin LoginSeesBrowseURL SetRunningHoldReleases DaemonReconnectResyncs NoDeadlock)
 AUX_APP_PROPS=(OperatorCheckedOnce SpinCountsWork SpinnerShownOnOpen HideWindowOnlyFirstActivate)
@@ -82,7 +78,7 @@ aux_flag() { AUX_FLAG_NAMES+=("$1"); printf -v "AUX_$1" %s "$2"; }
 flag OfflineClearsEngine "$(anchor $APP 'a\.waiting = nil\s*a\.engine = nil')"
 flag OfflineClearsWaiting "$(anchor $APP 'if !online \{\s*\/\/[^\n]*\n\s*a\.waiting = nil')"
 flag OfflineIgnoresEngine "$(anchor $APP 'case \*tsutil\.EngineStatus:\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if !a\.online \{\s*return')"
-flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:\s*(?:\/\/[^\n]*\n\s*)*if !a\.online \{\s*return')"
+flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?if !a\.online \{\s*return\s*\}\s*a\.waiting = status')"
 flag WindowClearsEngine "$(anchor $WIN 'if !status\.Online\(\) \{\s*\/\/[^\n]*\n\s*win\.engine = nil')"
 flag NeedsAuthPrompts "$(all \
   "$(anchor $APP 'func \(a \*App\) setRunning\('"$FUNC_BODY"'if status\.NeedsAuth\(\) \{\s*gutil\.IdleAdd\(func\(\) \{\s*Confirmation\{')" \
@@ -221,19 +217,32 @@ start=$SECONDS
 
 if [[ -z $ONLY ]] || contains "$ONLY" "${PROPERTIES[@]}"; then
   expected=()
-  for p in "${PROPERTIES[@]}"; do is_known "$p" "${KNOWN_FINDINGS[@]}" || expected+=("$p"); done
-  [[ -n $ONLY ]] && expected=("$ONLY")
+  for p in "${PROPERTIES[@]}"; do
+    [[ -n $ONLY && $p != "$ONLY" ]] && continue
+    is_known "$p" "${KNOWN_FINDINGS[@]}" && continue
+    [[ -z $ONLY && $p == OfflineIdleAndCleared ]] && continue
+    expected+=("$p")
+  done
 
-  main_ov=""
-  if [[ -z $ONLY ]] && is_known OfflineIdleAndCleared "${KNOWN_FINDINGS[@]}"; then
-    main_ov="MaxFiles=0"
+  if [[ ${#expected[@]} -gt 0 ]]; then
+    main_ov=""
+    [[ -z $ONLY ]] && main_ov="MaxFiles=0"
+    result=$(run main "$main_ov" "${expected[@]}")
+    case $result in
+      none) echo "PASS  ${expected[*]}" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+      *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
+    esac
   fi
-  result=$(run main "$main_ov" "${expected[@]}")
-  case $result in
-    none) echo "PASS  ${expected[*]}" ;;
-    tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
-    *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
-  esac
+
+  if [[ -z $ONLY ]] && ! is_known OfflineIdleAndCleared "${KNOWN_FINDINGS[@]}"; then
+    result=$(run offline "MaxToggles=1,MaxLogins=1,MaxFiles=1" OfflineIdleAndCleared)
+    case $result in
+      none) echo "PASS  OfflineIdleAndCleared" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/offline.out"; status=2 ;;
+      *) echo "FAIL  $result (counterexample: $OUT/offline.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  fi
 
   for entry in "${KNOWN_FINDINGS[@]}"; do
     f=${entry%%:*} ov=${entry#*:}

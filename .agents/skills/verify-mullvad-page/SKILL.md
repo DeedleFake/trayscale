@@ -49,8 +49,8 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-mul
 | `UpdateSweepsMissing` | `Update` deletes `exitNodes` entries whose `seen != gen` via `removeNodeRow` | `GroupedByCountry`, `SearchListsMatches` |
 | `RemoveDropsEmptyCountry` | `removeNodeRow` removes the country expander when `countryHasNodes` is false | `GroupedByCountry` |
 | `UpdateClearsOldCountry` | `Update` clears the subtitle on the previous `activeCountry` expander | `GroupedByCountry` |
-| `UpdateMovesEditedCountry` | `Update`'s `else if row.peer != peer` branch updates `row.country` and moves the row (currently `FALSE` on `master`) | `EditedNodeRegrouped` |
-| `UpdateResearchesEdited` | `Update`'s `else if row.peer != peer` branch sets `nodesChanged = true` (currently `FALSE` on `master`) | `EditedNodeResearched` |
+| `UpdateMovesEditedCountry` | `Update`'s `else if row.peer != peer` branch calls `moveNodeRow` when `row.country != country` | `EditedNodeRegrouped` |
+| `UpdateResearchesEdited` | `Update`'s `else if row.peer != peer` branch calls `searchNode(row)` and reruns `applySearch()` when `matchChanged` | `EditedNodeResearched` |
 | `ApplySearchFlattens` | `applySearch` calls `setNodeFlat(node, searching)` to reparent rows between `LocationList` and country expanders | `GroupedByCountry`, `SearchListsMatches` |
 | `ApplySearchLongTitle` | `setNodeTitle` uses `mullvadLongLocationName` when searching | `GroupedByCountry`, `SearchListsMatches` |
 | `ApplySearchShowsEmpty` | `applySearch` toggles `LocationList` and `EmptyLabel` when `searching && !anyMatch` | `EmptyOnlyWithoutMatches` |
@@ -58,15 +58,15 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-mul
 | `RevealClearsSearch` | `Reveal` clears `SearchEntry` and `query` when `page.searching()` | `RevealFocusesVisibleRow` |
 | `RevealExpandsCountry` | `Reveal` expands a collapsed country expander and schedules `TimeoutAdd(expanderRevealDelay, focus)` | `RevealFocusesVisibleRow` |
 | `RevealChecksBeforeFocus` | `Reveal`'s focus callback checks `page.exitNodes[id] == node` before `GrabFocus()` | `RevealFocusesVisibleRow` |
-| `RevealChecksNotSearching` | `Reveal`'s focus callback checks `!page.searching()` before `GrabFocus()` (currently `FALSE` on `master`) | `RevealFocusesVisibleRow` |
+| `RevealChecksNotSearching` | `Reveal`'s focus callback checks `!page.searching()` before `GrabFocus()` | `RevealFocusesVisibleRow` |
 
 ## Where the model comes from
 
 | Model action | Code |
 |---|---|
-| `ToggleNodePresence`, `EditNodeInPlace`, `ChangeExitNode` | `MullvadPage.Update` (`internal/ui/mullvadpage.go:146-245`), `removeNodeRow` (`mv:344-365`) |
-| `SetQuery` | `SearchEntry` `search-changed` -> `setQuery` -> `applySearch` (`mv:68-82, 247-276`) |
-| `CallReveal`, `RevealFocusFires` | `MullvadPage.Reveal` (`mv:284-309`) |
+| `ToggleNodePresence`, `EditNodeInPlace`, `ChangeExitNode` | `MullvadPage.Update` (`internal/ui/mullvadpage.go:146-255`), `moveNodeRow`, `removeNodeRow`, `removeEmptyLocation` |
+| `SetQuery` | `SearchEntry` `search-changed` -> `setQuery` -> `applySearch` / `searchNode` |
+| `CallReveal`, `RevealFocusFires` | `MullvadPage.Reveal` (`mv:295-320`) |
 
 ## Bounds and assumptions
 
@@ -76,9 +76,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-mul
 
 ## Findings
 
-1. **`EditedNodeRegrouped` (known finding):** In `MullvadPage.Update` (`internal/ui/mullvadpage.go:183-194`), when an existing Mullvad node arrives with a changed `NodeView` (`else if row.peer != peer`), it updates `row.peer`, title, and subtitle, but never checks whether `Location().CountryCode()` changed and never moves the row to the new country's expander.
-2. **`EditedNodeResearched` (known finding):** The same `else if row.peer != peer` branch (`mv:183-194`) does not set `nodesChanged = true`, so if the user is actively searching when a node's hostname or location changes, `applySearch()` is skipped and the node's match visibility and `EmptyLabel` remain stale.
-3. **`RevealFocusesVisibleRow` (known finding):** `MullvadPage.Reveal` (`mv:293-304`) schedules a 300ms `TimeoutAdd` whose callback checks only `if page.exitNodes[id] == node`. If the user types a non-matching search query during that 300ms animation, `focus` still calls `node.row.GrabFocus()` on a filtered-out/hidden row (or steals focus from `SearchEntry`).
+None; all 7 properties pass.
 
 ## Coverage
 

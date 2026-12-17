@@ -284,19 +284,20 @@ CallReveal ==
                  expExists, expMarked, activeCountry, stackTitle, needsAttn,
                  focusedNode, focusHidden, editedInPlace, edits>>
 
-\* Reveal's TimeoutAdd(300ms) or IdleAdd focus callback fires (mv:293-297).
+\* Reveal's TimeoutAdd(300ms) or IdleAdd focus callback fires (mv:305-313).
 RevealFocusFires ==
   /\ revealTimer # "none"
   /\ LET n == revealTarget
          samePtr == rPresent[n] /\ revealAlive
+         expanded == expExists[rCountry[n]] /\ expExpanded[rCountry[n]]
          visible == samePtr /\ IF query = "none"
-                               THEN ~rFlat[n] /\ expExists[rCountry[n]] /\ expExpanded[rCountry[n]]
+                               THEN ~rFlat[n] /\ expanded
                                ELSE ~emptyShown /\ rFlat[n] /\ rMatch[n]
      IN
      /\ revealTimer' = "none"
      /\ revealTarget' = "none"
      /\ revealAlive' = FALSE
-     /\ IF (samePtr \/ ~RevealChecksBeforeFocus) /\ (~RevealChecksNotSearching \/ query = "none")
+     /\ IF (samePtr \/ ~RevealChecksBeforeFocus) /\ (~RevealChecksNotSearching \/ (query = "none" /\ expanded))
         THEN /\ focusedNode' = n
              /\ focusHidden' = (focusHidden \/ ~visible)
         ELSE UNCHANGED <<focusedNode, focusHidden>>

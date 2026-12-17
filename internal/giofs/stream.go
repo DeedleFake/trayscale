@@ -111,9 +111,13 @@ func (w *StreamWriter) Write(buf []byte) (int, error) {
 }
 
 func (w *StreamWriter) Close() error {
+	if w.s == nil {
+		return nil
+	}
 	_, err := w.s.Close(w.c)
 	err = gutil.Err(err)
 	w.s.Unref()
+	w.s = nil
 	w.release()
 	return err
 }

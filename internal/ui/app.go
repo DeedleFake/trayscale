@@ -57,8 +57,9 @@ type App struct {
 	operatorCheck  bool
 	waiting        *tsutil.FileStatus
 	pending        pendingDeletes
-	autoSaving     sync.Map // waiting-file name -> struct{} while save is in flight
+	autoSaving     sync.Map // profileFile -> struct{} while save or pending delete is in flight
 	autoSaveFailed sync.Map // profileFile -> struct{} after a failed auto-save attempt
+	autoSaveGen    uint64   // incremented on clearAutoSaveFailures; main thread only
 	autoSaveDirBad string   // destination dir last logged as unusable; avoids log spam
 }
 

@@ -305,9 +305,13 @@ func (page *MullvadPage) Reveal(id tailcfg.StableNodeID) {
 		page.setQuery("")
 	}
 	focus := func() {
-		if page.exitNodes[id] == node {
-			node.row.GrabFocus()
+		if page.exitNodes[id] != node || page.searching() {
+			return
 		}
+		if loc := page.locations[node.country]; loc == nil || !loc.GetExpanded() {
+			return
+		}
+		node.row.GrabFocus()
 	}
 	if loc := page.locations[node.country]; loc != nil && !node.flat && !loc.GetExpanded() {
 		loc.SetExpanded(true)

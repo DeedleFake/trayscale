@@ -284,7 +284,6 @@ AUX_HOLD_PROPS=(HoldOnlySwitching StartOncePerHold StaleTimerIgnored ActiveMatch
 AUX_DROPDOWN_PROPS=(ListNeverSwitches PickNeverSwitchesToCurrent EachProfileListed CurrentProfileSelected)
 AUX_DROPDOWN_FINDINGS=(
   "EachProfileListed:LookupByProfileID=TRUE"
-  "CurrentProfileSelected:PrivateMatchesMaskedName=TRUE"
 )
 
 if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); AUX_DROPDOWN_FINDINGS=(); fi

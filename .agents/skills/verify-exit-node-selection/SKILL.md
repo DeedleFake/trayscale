@@ -138,7 +138,7 @@ Two ghost variables exist only to state properties. `lastUsed` is the last node 
 
 A longer path, the one that needs the `OffWhileWaiting` bound and no overlapping page clicks, is the same root cause. With Recommended selected, turn exit node use on and off while nothing is recommended, so `pinAutoExitNode` has no node to pin. A netmap then starts using X while the disable is still in flight, and `SetUseExitNodeEnabled(false)` remembers `auto:any`, not X. Switching to Previous and turning exit node use on restores Recommended; another netmap moves the recommendation to Y, and `keepPreviousExitNode` pins Y instead of X.
 
-Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory.
+Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory. In the meantime, `SetUseExitNode` reports `recommendedForPrevious` when `keepPreviousExitNode` pins a suggested node because Tailscale restored unresolved automatic selection, so the menu toast and tray notification tell the user a recommended node was used.
 
 ## Coverage
 

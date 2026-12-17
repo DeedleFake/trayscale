@@ -84,9 +84,7 @@ flag UpdateStringsBackward "$(anchor $LM 'for i, v := range StringsBackward\(m\)
 flag UpdateStringsDedupNew "$(anchor $LM 'for _, v := range want \{\s*if state\[v\] == inModel \{\s*continue\s*\}\s*state\[v\] = inModel\s*m\.Append\(v\)')"
 flag SanitizeSavesLanguage "$(anchor $LOC 'if os\.Getenv\("LANGUAGE"\) == "" \{\s*if lang := languageFromLocale\(pref\); lang != "" \{\s*_ = os\.Setenv\("LANGUAGE", lang\)')"
 flag SanitizeFixesLCAll "$(anchor $LOC 'fallback := fallbackLibcLocale\(\)\s*_ = os\.Setenv\("LC_ALL", fallback\)\s*if v := os\.Getenv\("LANG"\); v != "" && !libcSupports\(v\) \{\s*_ = os\.Setenv\("LANG", fallback\)')"
-flag ReleaseDescClearedOnEnd "$(all \
-  "$(anchor $META 'if release != "" && t\.Name\.Local == "description"')" \
-  "$(anchor $META 'if t\.Name\.Local == "description" \{\s*description = false')")"
+flag ReleaseDescClearedOnEnd "$(anchor $META 'if t\.Name\.Local == "description" \{\s*description = false\s*if release != "" \{\s*break loop')"
 
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
@@ -131,7 +129,7 @@ run_tla() {
 SIDEBAR_PROPS=(SidebarMatchesLayout ShowPageRevealsTarget ActionsMatchVisible SidebarRefsClean)
 LIST_PROPS=(ListMatchesStoreAndRows ListNoItemLeak)
 LOCAL_PROPS=(UpdateStringsCorrect SanitizeLocaleCorrect ReleaseNotesOnlyFromReleaseDesc)
-LOCAL_FINDINGS=("ReleaseNotesOnlyFromReleaseDesc:ReleaseDescClearedOnEnd=TRUE")
+LOCAL_FINDINGS=()
 if [[ -n $ONLY ]]; then LOCAL_FINDINGS=(); fi
 contains() { local p=$1; shift; local x; for x in "$@"; do [[ $x == "$p" ]] && return 0; done; return 1; }
 is_local_known() { local x; for x in "${LOCAL_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }

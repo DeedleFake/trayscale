@@ -700,20 +700,24 @@ func (win *MainWindow) updateProfiles(status *tsutil.ProfileStatus) {
 	win.profiles = status.Profiles
 	win.activeProfileID = status.Profile.ID
 
+	profileName := func(name string) string {
+		if metadata.Private {
+			return "profile@example.com"
+		}
+		return name
+	}
+
 	listmodels.UpdateStrings(win.profileModel, func(yield func(string) bool) {
 		for _, profile := range status.Profiles {
-			name := profile.Name
-			if metadata.Private {
-				name = "profile@example.com"
-			}
-			if !yield(name) {
+			if !yield(profileName(profile.Name)) {
 				return
 			}
 		}
 	})
 
+	displayName := profileName(status.Profile.Name)
 	profileIndex, ok := listmodels.Index[gtk.StringObject](win.profileSortModel, gtk.StringObjectGLibType(), func(obj *gtk.StringObject) bool {
-		return obj.GetString() == status.Profile.Name
+		return obj.GetString() == displayName
 	})
 	if ok {
 		win.ProfileDropDown.SetSelected(profileIndex)

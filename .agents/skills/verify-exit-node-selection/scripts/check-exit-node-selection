@@ -16,7 +16,7 @@ MODELED_TAILSCALE=v1.106.0
 # Properties the current code is known to break, as PROPERTY:BOUND. The
 # property must hold with the BOUND constant FALSE and is expected to fail
 # with it TRUE. Remove an entry once the code is fixed and the check passes it.
-KNOWN_FINDINGS=(PreviousIsLastUsed:OffWhileWaiting)
+KNOWN_FINDINGS=()
 
 PROPERTIES=(SelectionTakesEffect PreviousIsLastUsed TurningOnTurnsOn FailedTurnOnLeavesItOff)
 
@@ -74,13 +74,14 @@ flag SettingReadBack "$(all \
   "$(anchor $CLIENT 'func \(sel ExitNodeSelection\) String\(\) string \{\s*if sel == SelectRecommendedExitNode \{\s*return "recommended"')" \
   "$(anchor $CLIENT 'SelectPreviousExitNode ExitNodeSelection = iota\n(?:\s*\/\/[^\n]*\n|\s*\n)*\s*SelectRecommendedExitNode\n')" \
   "$(anchor internal/ui/preferences.ui 'id="ExitNodeSelectionRow">.*?<item translatable="yes">Previous exit node<\/item>\s*<item translatable="yes">Recommended exit node<\/item>\s*<\/items>')")"
-flag MenuUsesSetting "$(anchor $APP 'NewSimpleActionStateful\("use_exit_node",.*?ConnectChangeState(?:(?!\n\t\}\)\n).)*?tsutil\.SetUseExitNode\(ctx, s, a\.exitNodeSelection\(\)\)')"
-flag TrayUsesSetting "$(anchor $APP 'OnExitToggle: func\(\) \{\s*sel := a\.exitNodeSelection\(\)(?:(?!\n\t\t\},\n).)*?tsutil\.SetUseExitNode\(ctx, toggle, sel\)')"
+flag MenuUsesSetting "$(anchor $APP 'NewSimpleActionStateful\("use_exit_node",.*?ConnectChangeState(?:(?!\n\t\}\)\n).)*?tsutil\.SetUseExitNode\(ctx, s, a\.exitNodeSelection\(\),')"
+flag TrayUsesSetting "$(anchor $APP 'OnExitToggle: func\(\) \{\s*sel := a\.exitNodeSelection\(\)(?:(?!\n\t\t\},\n).)*?tsutil\.SetUseExitNode\(ctx, toggle, sel,')"
 flag RecommendedUsesAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'if use && sel == SelectRecommendedExitNode \{\s*err := useAutoExitNode\(ctx\)')"
-flag PreviousPinsRestoredAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'\n\treturn keepPreviousExitNode\(ctx\)\n\}\n')"
+flag PreviousPinsRestoredAuto "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'\n\treturn keepPreviousExitNode\(ctx, prev\)\n\}\n')"
 flag OffPinsAutoNode "$(all \
   "$(anchor $CLIENT 'func SetUseExitNode\('"$FUNC_BODY"'if !use \{\s*return false, DisableExitNode\(ctx\)')" \
-  "$(anchor $CLIENT 'func DisableExitNode\(ctx context\.Context\) error \{\s*if err := pinAutoExitNode\(ctx\); err != nil \{(?:(?!\n\}\n).)*?\}\s*return localClient\.SetUseExitNode\(ctx, false\)\n\}\n')")"
+  "$(anchor $CLIENT 'func DisableExitNode\(ctx context\.Context\) error \{\s*if err := pinAutoExitNode\(ctx\); err != nil \{(?:(?!\n\}\n).)*?\}\s*return localClient\.SetUseExitNode\(ctx, false\)\n\}\n')" \
+  "$(anchor $CLIENT 'func pinAutoExitNode\(ctx context\.Context\) error \{\s*_, err := localClient\.EditPrefs\(ctx, &ipn\.MaskedPrefs\{\s*AutoExitNodeSet: true,\s*\}\)')" )"
 flag SuggestRejectsEmpty "$(all \
   "$(anchor $CLIENT 'func suggestExitNode\('"$FUNC_BODY"'if suggested\.ID == "" \{\s*return "", errNoRecommendedExitNode')" \
   "$(anchor $CLIENT 'func useSuggestedExitNode\('"$FUNC_BODY"'id, err := suggestExitNode\(ctx\)')" \

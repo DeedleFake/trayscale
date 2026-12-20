@@ -321,12 +321,13 @@ func (t *Tray) syncAccounts(ps *tsutil.ProfileStatus) {
 	for i, p := range profiles {
 		ids[i] = p.ID
 	}
+	labels := profileLabels(profiles)
 	if t.accountItem == nil || !slices.Equal(t.accountIDs, ids) {
-		t.rebuildAccountMenu(profiles, active, ids)
+		t.rebuildAccountMenu(profiles, active, ids, labels)
 		return
 	}
 	for _, p := range profiles {
-		label := escapeMnemonics(profileName(p))
+		label := escapeMnemonics(labels[p.ID])
 		if t.profileNames[p.ID] == label {
 			continue
 		}
@@ -346,7 +347,7 @@ func (t *Tray) clearAccountMenu() {
 	t.activeID = ""
 }
 
-func (t *Tray) rebuildAccountMenu(profiles []ipn.LoginProfile, active ipn.ProfileID, ids []ipn.ProfileID) {
+func (t *Tray) rebuildAccountMenu(profiles []ipn.LoginProfile, active ipn.ProfileID, ids []ipn.ProfileID, labels map[ipn.ProfileID]string) {
 	if t.accountItem == nil {
 		root := t.item.Menu()
 		t.accountItem, _ = root.AddChild(
@@ -370,7 +371,7 @@ func (t *Tray) rebuildAccountMenu(profiles []ipn.LoginProfile, active ipn.Profil
 	var activeID ipn.ProfileID
 	for _, p := range profiles {
 		id := p.ID
-		label := escapeMnemonics(profileName(p))
+		label := escapeMnemonics(labels[id])
 		state := tray.Off
 		if id == active {
 			state = tray.On

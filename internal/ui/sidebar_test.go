@@ -11,7 +11,6 @@ import (
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/glib"
 	"codeberg.org/puregotk/puregotk/v4/gobject"
-	"codeberg.org/puregotk/puregotk/v4/gtk"
 	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/ipn"
@@ -176,9 +175,6 @@ func TestPeerUpdatesDontRebuildSidebar(t *testing.T) {
 		PeersStack:   adw.NewViewStack(),
 		PeersSidebar: adw.NewViewSwitcherSidebar(),
 	}
-	win.profileModel = gtk.NewStringList(nil)
-	win.profileModel.Ref()
-	win.profileSortModel = gtk.NewSortListModel(win.profileModel, &newStringSorter().Sorter)
 	win.PeersSidebar.SetStack(win.PeersStack)
 	defer win.Dispose()
 
@@ -248,9 +244,6 @@ func TestRestackPreservesChromeAndSections(t *testing.T) {
 		PeersStack:   adw.NewViewStack(),
 		PeersSidebar: adw.NewViewSwitcherSidebar(),
 	}
-	win.profileModel = gtk.NewStringList(nil)
-	win.profileModel.Ref()
-	win.profileSortModel = gtk.NewSortListModel(win.profileModel, &newStringSorter().Sorter)
 	win.PeersSidebar.SetStack(win.PeersStack)
 	defer func() {
 		win.PeersSidebar.SetStack(nil)

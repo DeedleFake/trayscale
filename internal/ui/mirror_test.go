@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"codeberg.org/puregotk/puregotk/v4/adw"
-	"codeberg.org/puregotk/puregotk/v4/gtk"
 	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/ipn"
 	"tailscale.com/net/tsaddr"
@@ -165,9 +164,6 @@ func runSidebarMirror(t *testing.T, seed uint64) {
 		PeersStack:   adw.NewViewStack(),
 		PeersSidebar: adw.NewViewSwitcherSidebar(),
 	}
-	win.profileModel = gtk.NewStringList(nil)
-	win.profileModel.Ref()
-	win.profileSortModel = gtk.NewSortListModel(win.profileModel, &newStringSorter().Sorter)
 	win.PeersSidebar.SetStack(win.PeersStack)
 	defer func() {
 		win.PeersSidebar.SetStack(nil)

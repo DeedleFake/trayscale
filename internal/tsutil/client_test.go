@@ -24,7 +24,7 @@ func TestSetUseExitNodeFallback(t *testing.T) {
 			name:      "failed disable preserves the error",
 			wantError: true,
 			wantRequests: []string{
-				"GET /localapi/v0/prefs",
+				"PATCH /localapi/v0/prefs",
 				"POST /localapi/v0/set-use-exit-node-enabled?enabled=false",
 			},
 		},
@@ -65,7 +65,7 @@ func TestSetUseExitNodeFallback(t *testing.T) {
 			go srv.Serve(l)
 			defer srv.Close()
 
-			_, err := SetUseExitNode(t.Context(), test.use, SelectPreviousExitNode)
+			_, err := SetUseExitNode(t.Context(), test.use, SelectPreviousExitNode, "")
 			if test.wantError {
 				require.ErrorContains(t, err, "disable denied")
 			} else {
@@ -111,7 +111,8 @@ func TestExitNodeClearsStaleIP(t *testing.T) {
 }
 
 // fakeExitNodeDaemon serves the parts of the LocalAPI that exit node
-// selection uses, keeping prefs between requests.
+// selection uses, keeping prefs between requests and mirroring
+// tailscaled's adjustEditPrefsLocked.
 type fakeExitNodeDaemon struct {
 	mu    sync.Mutex
 	prefs ipn.Prefs
@@ -128,6 +129,9 @@ func (d *fakeExitNodeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/localapi/v0/set-use-exit-node-enabled":
 		if r.URL.Query().Get("enabled") != "true" {
+			if d.prefs.ExitNodeID == "" {
+				return
+			}
 			d.prior = d.prefs.ExitNodeID
 			if d.prefs.AutoExitNode.IsSet() {
 				d.prior = tailcfg.StableNodeID(ipn.AutoExitNodePrefix + d.prefs.AutoExitNode)
@@ -139,6 +143,10 @@ func (d *fakeExitNodeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.restore.ExitNodeID != "" {
 			d.prefs.ExitNodeID = d.restore.ExitNodeID
 			d.prefs.AutoExitNode = d.restore.AutoExitNode
+			return
+		}
+		if d.prior == "" {
+			http.Error(w, "no prior exit node to enable", http.StatusInternalServerError)
 			return
 		}
 		d.prefs.ExitNodeID = d.prior
@@ -155,6 +163,18 @@ func (d *fakeExitNodeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			// Mirror tailscaled's adjustEditPrefsLocked (ipn/ipnlocal/local.go).
+			if edit.ExitNodeIDSet && edit.ExitNodeID == "" && !edit.InternalExitNodePriorSet {
+				d.prior = ""
+			}
+			if edit.AutoExitNodeSet && edit.AutoExitNode == "" && d.prefs.ExitNodeID == ipn.UnresolvedExitNodeID {
+				edit.ExitNodeIDSet = true
+				edit.ExitNodeID = ""
+			}
+			if (edit.ExitNodeIDSet || edit.ExitNodeIPSet) && !edit.AutoExitNodeSet {
+				edit.AutoExitNodeSet = true
+				edit.AutoExitNode = ""
+			}
 			d.prefs.ApplyEdits(&edit)
 			if edit.AutoExitNodeSet && edit.AutoExitNode.IsSet() && d.prefs.ExitNodeID == "" {
 				d.prefs.ExitNodeID = "auto:any"
@@ -170,6 +190,7 @@ func TestSetUseExitNodeSelection(t *testing.T) {
 	tests := []struct {
 		name                       string
 		sel                        ExitNodeSelection
+		prev                       tailcfg.StableNodeID
 		restore                    ipn.Prefs
 		wantID                     tailcfg.StableNodeID
 		wantAuto                   ipn.ExitNodeExpression
@@ -201,6 +222,19 @@ func TestSetUseExitNodeSelection(t *testing.T) {
 			wantID:                     "suggested",
 			wantRecommendedForPrevious: true,
 		},
+		{
+			name:    "previous uses remembered node when automatic selection is unresolved",
+			sel:     SelectPreviousExitNode,
+			prev:    "remembered",
+			restore: ipn.Prefs{ExitNodeID: "auto:any", AutoExitNode: ipn.AnyExitNode},
+			wantID:  "remembered",
+		},
+		{
+			name:   "previous uses remembered node when daemon has no prior",
+			sel:    SelectPreviousExitNode,
+			prev:   "remembered",
+			wantID: "remembered",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -210,7 +244,7 @@ func TestSetUseExitNodeSelection(t *testing.T) {
 			go srv.Serve(l)
 			defer srv.Close()
 
-			recommendedForPrevious, err := SetUseExitNode(t.Context(), true, test.sel)
+			recommendedForPrevious, err := SetUseExitNode(t.Context(), true, test.sel, test.prev)
 			require.NoError(t, err)
 			require.Equal(t, test.wantRecommendedForPrevious, recommendedForPrevious)
 			d.mu.Lock()
@@ -228,13 +262,39 @@ func TestSetUseExitNodePreviousAfterAutomatic(t *testing.T) {
 	go srv.Serve(l)
 	defer srv.Close()
 
-	_, err := SetUseExitNode(t.Context(), false, SelectPreviousExitNode)
+	_, err := SetUseExitNode(t.Context(), false, SelectPreviousExitNode, "")
 	require.NoError(t, err)
-	_, err = SetUseExitNode(t.Context(), true, SelectPreviousExitNode)
+	_, err = SetUseExitNode(t.Context(), true, SelectPreviousExitNode, "")
 	require.NoError(t, err)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	require.Equal(t, tailcfg.StableNodeID("resolved"), d.prefs.ExitNodeID)
+	require.False(t, d.prefs.AutoExitNode.IsSet())
+}
+
+func TestDisableExitNodePreservesPriorWhileWaiting(t *testing.T) {
+	d := &fakeExitNodeDaemon{
+		prefs: ipn.Prefs{ExitNodeID: "auto:any", AutoExitNode: ipn.AnyExitNode},
+		prior: "previous",
+	}
+	srv := &http.Server{Handler: d}
+	l := listenLocalAPI(t)
+	go srv.Serve(l)
+	defer srv.Close()
+
+	require.NoError(t, DisableExitNode(t.Context()))
+	d.mu.Lock()
+	require.Equal(t, tailcfg.StableNodeID(""), d.prefs.ExitNodeID)
+	require.False(t, d.prefs.AutoExitNode.IsSet())
+	require.Equal(t, tailcfg.StableNodeID("previous"), d.prior)
+	d.mu.Unlock()
+
+	recommendedForPrevious, err := SetUseExitNode(t.Context(), true, SelectPreviousExitNode, "")
+	require.NoError(t, err)
+	require.False(t, recommendedForPrevious)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	require.Equal(t, tailcfg.StableNodeID("previous"), d.prefs.ExitNodeID)
 	require.False(t, d.prefs.AutoExitNode.IsSet())
 }
 

@@ -57,6 +57,7 @@ type App struct {
 	operatorCheck  bool
 	waiting        *tsutil.FileStatus
 	pending        pendingDeletes
+	lastExitNodes  *lastExitNodes
 	autoSaving     sync.Map // profileFile -> struct{} while save or pending delete is in flight
 	autoSaveFailed sync.Map // profileFile -> struct{} after a failed auto-save attempt
 	autoSaveGen    uint64   // incremented on clearAutoSaveFailures; main thread only
@@ -213,9 +214,21 @@ func (a *App) update(status tsutil.Status) {
 		}
 
 	case *tsutil.ProfileStatus:
+		prevProfile := a.activeProfile
 		a.profileStatus = status
 		a.activeProfile = status.Profile.ID
+		a.lastExitNodes.setActive(status.Profile.ID)
 		a.pending.prune(status.Profiles)
+		a.lastExitNodes.prune(status.Profiles)
+		if a.online && a.ipn != nil && a.ipn.Prefs.Valid() {
+			a.lastExitNodes.record(status.Profile.ID, a.ipn.Prefs.ExitNodeID())
+		}
+		if prevProfile != "" && prevProfile != status.Profile.ID && a.waiting != nil && a.waiting.Profile != status.Profile.ID {
+			a.waiting = nil
+			if a.win != nil && !a.hold.active() {
+				a.win.Update(&tsutil.FileStatus{})
+			}
+		}
 		if a.tray != nil {
 			a.tray.SetProfiles(status)
 			a.tray.SetActiveProfile(status.Profile.ID)
@@ -293,8 +306,10 @@ func (a *App) withAction(name string, f func(*gio.SimpleAction)) {
 // showIPN shows status everywhere, notifying if that connects or
 // disconnects.
 func (a *App) showIPN(status *tsutil.IPNStatus) {
+	prev := a.ipn
 	a.ipn = status
 	online := status.Online()
+	identityChanged := !status.SameIdentity(prev)
 	if a.online != online {
 		a.online = online
 
@@ -314,16 +329,22 @@ func (a *App) showIPN(status *tsutil.IPNStatus) {
 		}
 	}
 
-	if !online {
-		// Neither applies once Tailscale reconnects.
+	if !online || identityChanged {
+		// Neither applies once Tailscale reconnects or switches profiles.
 		a.waiting = nil
 		a.engine = nil
+	}
+	if online && status.Prefs.Valid() {
+		a.lastExitNodes.record(a.activeProfile, status.Prefs.ExitNodeID())
 	}
 
 	a.tray.Update(status)
 
 	if a.win != nil {
 		a.win.Update(status)
+		if online && identityChanged {
+			a.win.Update(&tsutil.FileStatus{})
+		}
 	}
 }
 
@@ -573,7 +594,7 @@ func (a *App) onAppActivate(ctx context.Context) {
 		defer cancel()
 
 		s := gutil.Ptr[glib.Variant](state).GetBoolean()
-		recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection())
+		recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection(), a.lastExitNodes.current(a.ipn))
 		if err != nil {
 			slog.Error("failed to set exit node state", "state", s, "err", err)
 			if a.win != nil {
@@ -717,7 +738,7 @@ func (a *App) initTray(ctx context.Context) {
 					return
 				}
 				toggle := !s.ExitNodeActive()
-				recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, toggle, sel)
+				recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, toggle, sel, a.lastExitNodes.current(s))
 				var node tailcfg.NodeView
 				if err == nil && toggle {
 					node = a.enabledExitNode(ctx, s)
@@ -853,6 +874,7 @@ func (a *App) Run(ctx context.Context) {
 
 	a.initSettings(ctx)
 	a.pending = loadPendingDeletes(pendingDeletesPath())
+	a.lastExitNodes = loadLastExitNodes(lastExitNodesPath())
 
 	update := func(s tsutil.Status) { gutil.IdleAdd(func() { a.update(s) }) }
 	a.bus = &tsutil.Bus{

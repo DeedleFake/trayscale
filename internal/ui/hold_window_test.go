@@ -125,3 +125,35 @@ func TestOfflineIgnoresEngine(t *testing.T) {
 	a.syncWindow()
 	require.Nil(t, a.win.engine, "reconnecting showed an engine status from while offline")
 }
+
+// TestProfileChangeClearsStaleWaitingFiles checks that a ProfileStatus
+// reporting a different active profile clears stale waiting files from
+// the previous profile.
+func TestProfileChangeClearsStaleWaitingFiles(t *testing.T) {
+	requireGTK(t)
+
+	a := &App{app: newTestApp(t, "profile-clear-files"), operatorCheck: true}
+	a.update(ipnStatus(ipn.Running, true))
+	a.win = NewMainWindow(a)
+	t.Cleanup(func() {
+		a.win.MainWindow.Destroy()
+		a.win.Dispose()
+	})
+	self := NewSelfPage(a, ipnStatus(ipn.Running, true))
+	a.win.pages["self"] = self
+
+	a.update(&tsutil.ProfileStatus{
+		Profile:  ipn.LoginProfile{ID: "pA", Name: "a@example.com"},
+		Profiles: []ipn.LoginProfile{{ID: "pA", Name: "a@example.com"}, {ID: "pB", Name: "b@example.com"}},
+	})
+	files := []apitype.WaitingFile{{Name: "a.txt", Size: 1}}
+	a.update(&tsutil.FileStatus{Profile: "pA", Files: files})
+	require.Equal(t, files, slices.Collect(self.fileModel.All()))
+
+	a.update(&tsutil.ProfileStatus{
+		Profile:  ipn.LoginProfile{ID: "pB", Name: "b@example.com"},
+		Profiles: []ipn.LoginProfile{{ID: "pA", Name: "a@example.com"}, {ID: "pB", Name: "b@example.com"}},
+	})
+	require.Nil(t, a.waiting)
+	require.Empty(t, slices.Collect(self.fileModel.All()), "previous profile's waiting files stayed shown after ProfileStatus changed profile")
+}

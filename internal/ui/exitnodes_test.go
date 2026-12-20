@@ -31,7 +31,7 @@ func TestLastExitNodesRecordAndCurrent(t *testing.T) {
 		Peers: map[tailcfg.StableNodeID]tailcfg.NodeView{
 			"node-a": (&tailcfg.Node{
 				StableID:   "node-a",
-				AllowedIPs: []netip.Prefix{tsaddr.AllIPv4()},
+				AllowedIPs: []netip.Prefix{tsaddr.AllIPv4(), tsaddr.AllIPv6()},
 			}).View(),
 		},
 	}

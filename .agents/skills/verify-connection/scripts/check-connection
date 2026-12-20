@@ -76,7 +76,7 @@ flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
 aux_flag() { AUX_FLAG_NAMES+=("$1"); printf -v "AUX_$1" %s "$2"; }
 
 flag OfflineClearsEngine "$(anchor $APP 'a\.waiting = nil\s*a\.engine = nil')"
-flag OfflineClearsWaiting "$(anchor $APP 'if !online \{\s*\/\/[^\n]*\n\s*a\.waiting = nil')"
+flag OfflineClearsWaiting "$(anchor $APP 'if !online(?:\s*\|\|\s*identityChanged)? \{\s*\/\/[^\n]*\n\s*a\.waiting = nil')"
 flag OfflineIgnoresEngine "$(anchor $APP 'case \*tsutil\.EngineStatus:\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if !a\.online \{\s*return')"
 flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?if !a\.online \{\s*return\s*\}\s*a\.waiting = status')"
 flag WindowClearsEngine "$(anchor $WIN 'if !status\.Online\(\) \{\s*\/\/[^\n]*\n\s*win\.engine = nil')"

@@ -65,7 +65,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-aut
 | `SettingsClearFailures` | `settings.go` clears `autoSaveFailed` and calls `maybeAutoSaveFiles()` on auto-save setting change | `AutoSaveCompletes` |
 | `FailureGuardsStaleGen` | `clearAutoSaveFailures` increments `a.autoSaveGen`, and failing workers whose `gen` no longer matches retry via `maybeAutoSaveFiles()` instead of storing into `autoSaveFailed` | `AutoSaveCompletes` |
 | `PrefsCancelRevertsAuto` | `settings.go` reverts `taildrop-auto-save` to `false` when folder chooser is cancelled | `PrefsNeverHalfConfigured` |
-| `PendingMatchBySizeOnly` | `pendingDeletes.take` matches `apitype.WaitingFile` (name + size only, currently `TRUE`) | `PendingDeletesOnlySaved` |
+| `PendingMatchBySizeOnly` | `FALSE` when `saveFile` records the SHA-256 digest of the saved stream, `pendingDeletes.take` requires a recorded digest, and `retryPendingDeletes` verifies `waitingFileMatches` before deleting | `PendingDeletesOnlySaved` |
 
 ## Where the model comes from
 
@@ -89,7 +89,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-aut
 
 ## Findings
 
-1. **`PendingDeletesOnlySaved` (known finding, `resend`):** `pendingDeletes.take` (`internal/ui/pending.go:93`) matches `apitype.WaitingFile` (filename and byte size only, because Tailscale's LocalAPI carries no content hash or ID). If `"x"` was saved on `pA`, deferred across a switch to `pB`, deleted outside Trayscale on `pA`, and replaced by a new file `"x"` of the same size before returning to `pA`, `retryPendingDeletes` deletes the new file unsaved.
+None on the current branch. Previously, `PendingDeletesOnlySaved` failed when a deferred pending delete matched only `{Name, Size}`. `saveFile` now records the saved file's SHA-256 digest in `pending-deletes.json`, and `retryPendingDeletes` verifies the waiting file's digest with `waitingFileMatches` before calling `deleteSaved` (re-triggering auto-save if the waiting file changed).
 
 ## Coverage
 

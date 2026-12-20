@@ -71,7 +71,7 @@ flag VisibleSyncsActions "$(all \
 flag DisposeUnrefsAll "$(all \
   "$(anchor $WIN 'func \(win \*MainWindow\) Dispose\(\) \{'"$FUNC_BODY"'for _, page := range win\.pages \{\s*page\.Widget\(\)\.Unref\(\)')" \
   "$(anchor $WIN 'for _, vp := range win\.stackPages \{\s*vp\.Unref\(\)')" \
-  "$(anchor $WIN 'win\.profileModel\.Unref\(\)\s*win\.profileSortModel\.Unref\(\)')")"
+  "$(anchor $WIN 'if win\.profileModel != nil \{\s*win\.profileModel\.Unref\(\)')")"
 
 # gobj.List facts
 flag ListSortsAndCompacts "$(anchor $LIST 'want := slices\.SortedStableFunc\(slices\.Values\(values\), l\.cmp\)\s*want = slices\.CompactFunc\(want,')"

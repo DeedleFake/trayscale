@@ -296,15 +296,19 @@ WorkerDelete(p) ==
                          THEN Append(mainQ, [kind |-> "pending_add", prof |-> w.fileProf, gen |-> w.gen])
                          ELSE mainQ
              /\ UNCHANGED <<dFiles, uncheckedDel, wrongPendingDel>>
-        ELSE \* Deletes curProf's file "x"
+        ELSE \* Verifies SHA-256 (when ~PendingMatchBySizeOnly) then deletes curProf's file "x"
              /\ LET target == dFiles[curProf]
-                    unsavedTarget == isRetry /\ target.present /\ PendingMatchBySizeOnly /\
+                    hashMismatch == isRetry /\ ~PendingMatchBySizeOnly /\ target.present /\ target.gen # w.gen
+                    unsavedTarget == isRetry /\ target.present /\ ~hashMismatch /\
                                      ([prof |-> curProf, gen |-> target.gen] \notin savedGens)
                 IN
-                /\ dFiles' = [dFiles EXCEPT ![curProf] = NoFile]
-                /\ uncheckedDel' = (uncheckedDel \/ (curProf # w.fileProf))
-                /\ wrongPendingDel' = (wrongPendingDel \/ unsavedTarget)
-                /\ UNCHANGED mainQ
+                IF hashMismatch
+                THEN /\ UNCHANGED <<dFiles, uncheckedDel, wrongPendingDel>>
+                     /\ mainQ' = Append(mainQ, [kind |-> "retry_autosave"])
+                ELSE /\ dFiles' = [dFiles EXCEPT ![curProf] = NoFile]
+                     /\ uncheckedDel' = (uncheckedDel \/ (curProf # w.fileProf))
+                     /\ wrongPendingDel' = (wrongPendingDel \/ unsavedTarget)
+                     /\ UNCHANGED mainQ
   /\ UNCHANGED <<curProf, aliveProfs, nextGen, settingOn, settingDir, dirOK,
                  prefsPicker, waiting, lastPushed, pending, autoSaveGen, autoSaveDirBad,
                  dirBadLogs, dirBadLogAtDir, autoSaveFailed, savedGens, wrongSave,

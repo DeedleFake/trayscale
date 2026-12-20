@@ -22,9 +22,7 @@ RESEND_PROPS=(NoWrongSave NoUncheckedWrongDelete PendingRetried PendingDeletesOn
 PREFS_PROPS=(PrefsNeverHalfConfigured)
 
 # Known findings on current branch: PROPERTY@RUN:OVERRIDES
-KNOWN_FINDINGS=(
-  "PendingDeletesOnlySaved@resend:PendingMatchBySizeOnly=FALSE"
-)
+KNOWN_FINDINGS=()
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
@@ -80,8 +78,8 @@ flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
 flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
 flag SaveDefersDelete "$(all \
-  "$(anchor $IO 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)')" \
-  "$(anchor $IO 'func \(a \*App\) saveFile\('"$FUNC_BODY"'a\.deleteSaved\(ctx, profile, file\)')")"
+  "$(anchor $IO 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, sha256Hex\) \}\)')" \
+  "$(anchor $IO 'func \(a \*App\) saveFile\('"$FUNC_BODY"'a\.deleteSaved\(ctx, profile, file, sum\)')")"
 flag RetriesPending "$(all \
   "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
   "$(anchor $IO 'func \(a \*App\) retryPendingDeletes\('"$FUNC_BODY"'a\.pending\.take\(status\.Profile, status\.Files\)')")"
@@ -105,8 +103,18 @@ flag FailureGuardsStaleGen "$(all \
   "$(anchor $IO 'func \(a \*App\) clearAutoSaveFailures\(\) \{\s*a\.autoSaveGen\+\+')" \
   "$(anchor $IO 'if a\.autoSaveGen != gen \{\s*a\.maybeAutoSaveFiles\(\)\s*return')")"
 flag PrefsCancelRevertsAuto "$(anchor $SET 'selectFolder\(func\(\) \{\s*a\.settings\.SetBoolean\("taildrop-auto-save", false\)\s*\}\)')"
-# TRUE while pendingDeletes.take matches only apitype.WaitingFile (Name + Size).
-flag PendingMatchBySizeOnly "$(anchor $PEND 'slices\.Contains\(waiting, d\.File\)')"
+# FALSE when saveFile hashes the saved stream, pendingDeletes.take requires a SHA-256
+# digest, and retryPendingDeletes verifies waitingFileMatches before deleting.
+PENDING_VERIFIES_HASH="$(all \
+  "$(anchor $IO 'io\.TeeReader\(r, h\)')" \
+  "$(anchor $PEND 'if d\.SHA256 != "" && slices\.Contains\(waiting, d\.File\)')" \
+  "$(anchor $IO 'ok, err := a\.waitingFileMatches\(ctx, status\.Profile, file\.Name, item\.SHA256\)')" \
+  "$(anchor $IO 'if !ok \{'"$FUNC_BODY"'retryAutoSave = true\s*return')")"
+if [[ $PENDING_VERIFIES_HASH == TRUE ]]; then
+  flag PendingMatchBySizeOnly FALSE
+else
+  flag PendingMatchBySizeOnly TRUE
+fi
 
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do

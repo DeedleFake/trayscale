@@ -15,7 +15,6 @@ import (
 	"codeberg.org/puregotk/puregotk/v4/gio"
 	"codeberg.org/puregotk/puregotk/v4/glib"
 	"codeberg.org/puregotk/puregotk/v4/gtk"
-	"codeberg.org/puregotk/puregotk/v4/pango"
 	"deedles.dev/trayscale/internal/gobj"
 	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/listmodels"
@@ -109,7 +108,6 @@ func setupProfileDropDown(dd *gtk.DropDown) {
 		item := gtk.ListItemNewFromInternalPtr(itemPtr)
 		label := gtk.NewLabel("")
 		label.SetXalign(0)
-		label.SetEllipsize(pango.EllipsizeEndValue)
 		item.SetChild(&label.Widget)
 		label.Unref()
 	})

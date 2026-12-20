@@ -127,6 +127,7 @@ func setupProfileDropDown(dd *gtk.DropDown) {
 	})
 	dd.SetFactory(&buttonFactory.ListItemFactory)
 
+	bound := make(map[uintptr]*gtk.ListItem)
 	updateSelected := func(item *gtk.ListItem) {
 		child := item.GetChild()
 		if child == nil {
@@ -138,21 +139,33 @@ func setupProfileDropDown(dd *gtk.DropDown) {
 			return
 		}
 		defer icon.Unref()
-		if item.GetSelected() {
+		obj := item.GetItem()
+		if obj != nil {
+			defer obj.Unref()
+		}
+		sel := dd.GetSelectedItem()
+		if sel != nil {
+			defer sel.Unref()
+		}
+		if obj != nil && sel != nil && obj.GoPointer() == sel.GoPointer() {
 			icon.SetOpacity(1)
 		} else {
 			icon.SetOpacity(0)
 		}
 	}
+	gutil.ConnectNotify(dd, "selected-item", func() {
+		for _, item := range bound {
+			updateSelected(item)
+		}
+	})
 
 	listFactory := gtk.NewSignalListItemFactory()
 	defer listFactory.Unref()
 	gutil.Connect(listFactory, listFactory.ConnectSetup, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
 		item := gtk.ListItemNewFromInternalPtr(itemPtr)
-		box := gtk.NewBox(gtk.OrientationHorizontalValue, 6)
+		box := gtk.NewBox(gtk.OrientationHorizontalValue, 0)
 		label := gtk.NewLabel("")
 		label.SetXalign(0)
-		label.SetHexpand(true)
 		icon := gtk.NewImageFromIconName("object-select-symbolic")
 		icon.SetOpacity(0)
 		box.Append(&label.Widget)
@@ -161,10 +174,10 @@ func setupProfileDropDown(dd *gtk.DropDown) {
 		icon.Unref()
 		item.SetChild(&box.Widget)
 		box.Unref()
-		gutil.ConnectNotify(item, "selected", func() { updateSelected(item) })
 	})
 	gutil.Connect(listFactory, listFactory.ConnectBind, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
 		item := gtk.ListItemNewFromInternalPtr(itemPtr)
+		bound[itemPtr] = item
 		obj := item.GetItem()
 		if obj == nil {
 			return
@@ -180,6 +193,9 @@ func setupProfileDropDown(dd *gtk.DropDown) {
 			label.Unref()
 		}
 		updateSelected(item)
+	})
+	gutil.Connect(listFactory, listFactory.ConnectUnbind, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		delete(bound, itemPtr)
 	})
 	dd.SetListFactory(&listFactory.ListItemFactory)
 }

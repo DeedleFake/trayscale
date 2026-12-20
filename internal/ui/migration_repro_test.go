@@ -81,9 +81,6 @@ func TestRestackReleasesReplacedStackPage(t *testing.T) {
 		stackPages: make(map[string]*adw.ViewStackPage),
 		PeersStack: adw.NewViewStack(),
 	}
-	win.profileModel = gtk.NewStringList(nil)
-	win.profileModel.Ref()
-	win.profileSortModel = gtk.NewSortListModel(win.profileModel, &newStringSorter().Sorter)
 	aBox := gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	bBox := gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	pageA := &stackStub{w: &aBox.Widget}

@@ -214,7 +214,7 @@ Spend(k) == budget' = [budget EXCEPT ![k] = @ - 1]
 
 \* ---------------- tailscaled and other clients ----------------
 
-\* SwitchProfile, ll:8805-8820, and resetForProfileChangeLocked, ll:8836-8896:
+\* SwitchProfile, ll:8834-8849, and resetForProfileChangeLocked, ll:8865-8925:
 \* the taildrop manager moves to the new login (td:149-196) and the state
 \* becomes NoState under b.mu, then startLocked brings it back up.
 \* Returns the error as a boolean.

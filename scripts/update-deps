@@ -6,22 +6,63 @@ set -euo pipefail
 #
 # `go get -u` follows gvisor.dev/gvisor's default branch (`master`),
 # which is not usable with the normal Go toolchain (duplicate packages
-# under pkg/tcpip/stack and pkg/refs). This script re-pins gvisor to
-# the `go` branch afterwards, in both modules.
+# under pkg/tcpip/stack and pkg/refs). Even gvisor's `go` branch tip can
+# remove tcpip APIs that tailscale.com's wgengine/netstack still uses.
+# Since this repo only depends on gvisor indirectly through
+# tailscale.com, pin gvisor.dev/gvisor in both modules to the newest
+# version required by other dependencies (tailscale.com's own `go`-branch
+# pin) and verify that both modules build.
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+tsharness="$root/.agents/skills/drive-trayscale/scripts/tsharness"
+modules=("$root" "$tsharness")
+
+# Newest gvisor version required by a dependency of either module.
+gvisor_floor() {
+	local dir
+	for dir in "${modules[@]}"; do
+		(cd "$dir" && go mod graph)
+	done | awk '
+		$2 ~ /^gvisor\.dev\/gvisor@/ &&
+		$1 !~ /^gvisor\.dev\/gvisor@/ &&
+		$1 !~ /^deedles\.dev\/trayscale(\/verify\/tsharness)?$/ {
+			sub(/^gvisor\.dev\/gvisor@/, "", $2)
+			print $2
+		}' | sort -uV | tail -n 1
+}
 
 update() {
 	local dir=$1
 	echo "Updating $dir"
 	(
 		cd "$dir"
-		go get -u
-		go get gvisor.dev/gvisor@go
-		go mod tidy
-		go list -m gvisor.dev/gvisor
+		go get -u ./...
+		if [[ -n $(go list tool 2>/dev/null) ]]; then
+			go get -u tool
+		fi
 	)
 }
 
-update "$root"
-update "$root/.agents/skills/drive-trayscale/scripts/tsharness"
+for dir in "${modules[@]}"; do
+	update "$dir"
+done
+
+floor=$(gvisor_floor)
+if [[ -z $floor ]]; then
+	echo "error: cannot find the gvisor.dev/gvisor version required by dependencies" >&2
+	exit 1
+fi
+echo "Pinning gvisor.dev/gvisor to $floor (required by dependencies)"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+for dir in "${modules[@]}"; do
+	(
+		cd "$dir"
+		go get "gvisor.dev/gvisor@$floor"
+		go mod tidy
+		go build -o "$tmp/" ./...
+		echo "$dir: $(go list -m gvisor.dev/gvisor)"
+	)
+done

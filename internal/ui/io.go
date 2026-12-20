@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -71,15 +73,17 @@ func (a *App) saveFile(ctx context.Context, profile ipn.ProfileID, file apitype.
 		return err
 	}
 
+	h := sha256.New()
 	w := giofs.NewWriter(ctx, &s.OutputStream)
-	_, copyErr := io.CopyN(w, r, size)
+	_, copyErr := io.CopyN(w, io.TeeReader(r, h), size)
 	closeErr := w.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
 		slog.Error("write file", "err", err)
 		return err
 	}
+	sum := hex.EncodeToString(h.Sum(nil))
 
-	err = a.deleteSaved(ctx, profile, file)
+	err = a.deleteSaved(ctx, profile, file, sum)
 	if errors.Is(err, tsutil.ErrProfileChanged) {
 		slog.Info("saved a file of another profile, so it stays waiting until that profile is current")
 		a.toast(locale.Get("File saved. It will leave the incoming files the next time its account is active"))
@@ -96,34 +100,78 @@ func (a *App) saveFile(ctx context.Context, profile ipn.ProfileID, file apitype.
 
 // deleteSaved deletes profile's waiting file once it's been saved. If
 // profile isn't current, it fails with tsutil.ErrProfileChanged and
-// adds the file to a.pending, so that retryPendingDeletes deletes it
-// once profile is current again. It's safe to call from any thread.
-func (a *App) deleteSaved(ctx context.Context, profile ipn.ProfileID, file apitype.WaitingFile) error {
+// adds the file (with its saved SHA-256 digest) to a.pending, so that
+// retryPendingDeletes deletes it once profile is current again. It's
+// safe to call from any thread.
+func (a *App) deleteSaved(ctx context.Context, profile ipn.ProfileID, file apitype.WaitingFile, sha256Hex string) error {
 	err := a.files.Delete(ctx, profile, file.Name)
 	if errors.Is(err, tsutil.ErrProfileChanged) {
-		gutil.IdleAdd(func() { a.pending.add(profile, file) })
+		gutil.IdleAdd(func() { a.pending.add(profile, file, sha256Hex) })
 	}
 	return err
 }
 
+// waitingFileMatches reports whether profile's waiting file named name
+// currently has the SHA-256 digest wantSHA256.
+func (a *App) waitingFileMatches(ctx context.Context, profile ipn.ProfileID, name, wantSHA256 string) (bool, error) {
+	if wantSHA256 == "" {
+		return false, nil
+	}
+	r, size, err := a.files.Open(ctx, profile, name)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+
+	h := sha256.New()
+	if _, err := io.CopyN(h, r, size); err != nil {
+		return false, err
+	}
+	return hex.EncodeToString(h.Sum(nil)) == wantSHA256, nil
+}
+
 // retryPendingDeletes deletes the files in a.pending that were saved
 // from status's profile while another one was current, if they're
-// still waiting with the same name and size. It runs on the main
-// thread and deletes in the background.
+// still waiting with the same name, size, and SHA-256 digest. It runs
+// on the main thread and verifies and deletes in the background.
 func (a *App) retryPendingDeletes(status *tsutil.FileStatus) {
-	for _, file := range a.pending.take(status.Profile, status.Files) {
+	for _, item := range a.pending.take(status.Profile, status.Files) {
+		file := item.File
 		// Taken by profile and name, so that maybeAutoSaveFiles doesn't
 		// save it again without blocking other profiles.
 		key := profileFile{profile: status.Profile, name: file.Name}
 		if _, loaded := a.autoSaving.LoadOrStore(key, struct{}{}); loaded {
-			a.pending.add(status.Profile, file)
+			a.pending.add(status.Profile, file, item.SHA256)
 			continue
 		}
 		go func() {
+			var retryAutoSave bool
+			defer func() {
+				if retryAutoSave {
+					gutil.IdleAdd(a.maybeAutoSaveFiles)
+				}
+			}()
 			defer a.autoSaving.Delete(key)
+
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			err := a.deleteSaved(ctx, status.Profile, file)
+
+			ok, err := a.waitingFileMatches(ctx, status.Profile, file.Name, item.SHA256)
+			if errors.Is(err, tsutil.ErrProfileChanged) {
+				gutil.IdleAdd(func() { a.pending.add(status.Profile, file, item.SHA256) })
+				return
+			}
+			if err != nil {
+				slog.Error("verify saved file before delete", "filename", file.Name, "err", err)
+				return
+			}
+			if !ok {
+				slog.Info("skipping pending delete because waiting file changed", "filename", file.Name)
+				retryAutoSave = true
+				return
+			}
+
+			err = a.deleteSaved(ctx, status.Profile, file, item.SHA256)
 			if err != nil && !errors.Is(err, tsutil.ErrProfileChanged) {
 				slog.Error("delete saved file", "filename", file.Name, "err", err)
 			}

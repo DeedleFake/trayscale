@@ -182,23 +182,34 @@ func (page *MullvadPage) Update(s tsutil.Status) bool {
 			row = page.getExitNodeRow(peer)
 			nodesChanged = true
 		} else if row.peer != peer {
-			row.peer = peer
-			info := peer.Hostinfo()
-			loc := info.Location()
-			city := loc.City()
-			hostname := info.Hostname()
-			if country := loc.CountryCode(); row.country != country {
-				page.moveNodeRow(row, loc)
+			if sameMullvadPeerMeta(row.peer, peer) {
+				row.peer = peer
+			} else {
+				row.peer = peer
+				info := peer.Hostinfo()
+				loc := info.Location()
+				city := loc.City()
+				hostname := info.Hostname()
+				moved := false
+				if country := loc.CountryCode(); row.country != country {
+					page.moveNodeRow(row, loc)
+					moved = true
+				}
+				oldSortCity, oldSortState := row.sortCity, row.sortState
+				row.sortCity, row.sortState = splitCityState(city)
+				hostChanged := row.hostname != hostname
+				if hostChanged {
+					row.hostname = hostname
+					row.row.SetSubtitle(hostname)
+				}
+				oldTitle, oldScore, oldMatch := row.title, row.score, row.match
+				if wasMatch := row.match; page.searchNode(row) != wasMatch {
+					matchChanged = true
+				}
+				if moved || hostChanged || row.sortCity != oldSortCity || row.sortState != oldSortState || row.title != oldTitle || row.score != oldScore || row.match != oldMatch {
+					row.row.Changed()
+				}
 			}
-			row.sortCity, row.sortState = splitCityState(city)
-			if row.hostname != hostname {
-				row.hostname = hostname
-				row.row.SetSubtitle(hostname)
-			}
-			if wasMatch := row.match; page.searchNode(row) != wasMatch {
-				matchChanged = true
-			}
-			row.row.Changed()
 		}
 		row.seen = gen
 		row.sw.set(exitNode)
@@ -409,6 +420,44 @@ func (page *MullvadPage) countryHasNodes(code string) bool {
 		}
 	}
 	return false
+}
+
+// sameMullvadPeerMeta reports whether a and b have the same display,
+// grouping, sorting, and search metadata used by MullvadPage.
+func sameMullvadPeerMeta(a, b tailcfg.NodeView) bool {
+	if a == b {
+		return true
+	}
+	if a.Name() != b.Name() {
+		return false
+	}
+	ha, hb := a.Hostinfo(), b.Hostinfo()
+	if ha == hb {
+		return true
+	}
+	if ha.Valid() != hb.Valid() {
+		return false
+	}
+	if !ha.Valid() {
+		return true
+	}
+	if ha.Hostname() != hb.Hostname() {
+		return false
+	}
+	la, lb := ha.Location(), hb.Location()
+	if la == lb {
+		return true
+	}
+	if la.Valid() != lb.Valid() {
+		return false
+	}
+	if !la.Valid() {
+		return true
+	}
+	return la.CountryCode() == lb.CountryCode() &&
+		la.Country() == lb.Country() &&
+		la.CityCode() == lb.CityCode() &&
+		la.City() == lb.City()
 }
 
 func mullvadSearchFields(peer tailcfg.NodeView) iter.Seq[string] {

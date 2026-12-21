@@ -256,6 +256,11 @@ func (s *IPNStatus) Self() (tailcfg.NodeView, bool) {
 	return n, n.Valid()
 }
 
+// SetSelf sets the local node on s.
+func (s *IPNStatus) SetSelf(self tailcfg.NodeView) {
+	s.self = self
+}
+
 func (s *IPNStatus) SelfAddr() netip.Addr {
 	self, ok := s.Self()
 	if !ok {

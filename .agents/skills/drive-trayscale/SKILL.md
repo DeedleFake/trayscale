@@ -63,7 +63,7 @@ $CTRL launch
 This compiles `dev.deedles.Trayscale.gschema.xml` and builds `./cmd/trayscale` into `runs/<id>/` under this skill, then starts the binary under `dbus-run-session` with:
 
 - `GSETTINGS_BACKEND=memory` and `GSETTINGS_SCHEMA_DIR` pointing at the run schema
-- `TRAYSCALE_PRIVATE=1` (profile names render as `profile@example.com`)
+- `TRAYSCALE_PRIVATE=1` (one profile renders as `profile@example.com`; multiple profiles render as `profile-1@example.com`, `profile-2@example.com`, ...)
 - `GTK_A11Y=atspi` and a private AT-SPI registry
 - isolated `XDG_*` directories under the run dir
 - `LANGUAGE=en` and `LANG`/`LC_ALL` set to `C.UTF-8`, so labels match the table below
@@ -105,15 +105,15 @@ AT-SPI handles:
 | --- | --- | --- |
 | `Trayscale` | `frame` | Main window |
 | `Search peers` | `toggle button` | Sidebar search control |
-| `profile@example.com` | `combo box` | Profile dropdown under `TRAYSCALE_PRIVATE=1` |
-| (empty) | `entry` | Peer search entry, present only while search is open |
+| `profile@example.com` | `combo box` | Profile dropdown under `TRAYSCALE_PRIVATE=1` with one profile (`profile-<N>@example.com` with multiple profiles) |
+| (empty) | `entry` | Peer search entry (present only while peer search is open) or Mullvad location search entry (when the Mullvad page is visible) |
 | `No matching peers` | `grouping` | Sidebar placeholder when a search matches nothing |
 | `This machine`, `Exit Nodes`, `Online`, `Offline` | `label` | Sidebar section titles when connected |
 | `Tailscale IPs`, `Options`, `Files`, `Advertised Routes`, `Network Check` | `grouping` | This-machine page |
 | `Exit node` | `list item` | First row in the self page `Options`. Its second `label` is the subtitle: `None`, the peer name, the Mullvad location (for example `🇸🇪 Stockholm, Sweden`), an IP, `Waiting for an exit node` while automatic selection has no node yet, or `Unavailable` when a manually chosen node is no longer in the netmap. When the node has a page the row also has an `image ''` child (the arrow). It exposes no AT-SPI action in either state, so `click` cannot activate it; use a pointer click |
-| `Advertise exit node` and the other option rows | `switch` | Read only |
+| `Advertise exit node` and the other option rows | `switch` | Read only. Each `AdwSwitchRow` exposes two `switch` accessibles: index 0 is the row (no AT-SPI actions) and index 1 is the inner `GtkSwitch` |
 | `Tailscale IPs`, `Misc.`, `Advertised Routes` | `grouping` | Peer page |
-| `Use as exit node` | `switch` | Peer page of an exit node. Read only |
+| `Use as exit node` | `switch` | Peer page of an exit node. Read only on a real tailnet; against tsharness pass `--index 1` to `click` |
 | `About` | `dialog` | After `action about` |
 | `Trayscale`, `DeedleFake` | `label` | Inside the About dialog |
 | `Preferences` | `dialog` | After `action preferences` |
@@ -145,7 +145,7 @@ Without a GNOME session (for example Xvfb plus a private `dbus-daemon --session`
 
 - `screenshot` needs GNOME Shell. Pass `--allow-fail`.
 - Under Xvfb with openbox, popovers do not draw, including the main menu and dropdown lists, so their items cannot be captured.
-- An `AdwComboRow` (`combo box`) has no AT-SPI action, so `click` cannot open it. Use a pointer click, for example with `xdotool`.
+- An `AdwComboRow` (`combo box`) has no AT-SPI action, so `click` cannot open it. Use a pointer click (for example `xdotool`, using window-relative AT-SPI coordinates plus the X11 window origin). Under Xvfb with openbox, clicking `combo box 'Exit Node'` and sending `Down`/`Up` then `Return` still changes its selection even though the popover does not draw.
 - To return to the this-machine page, use a pointer click on its sidebar row.
 
 The app needs a libadwaita new enough for `AdwViewSwitcherSidebar` (Debian trixie's 1.7 fails at startup with `Invalid object type 'AdwViewSwitcherSidebar'`). To use a newer GTK and libadwaita than the system's, point puregotk at them and point `LD_LIBRARY_PATH` at their directory. GDK and GSK are in `libgtk-4.so.1`. A runtime built in an earlier session may be gone, so check that the files exist first:

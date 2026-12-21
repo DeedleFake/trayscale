@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Model-checks .agents/skills/verify-giofs/model/GioFS.tla with TLC.
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+PARTS=(cancellable stream file dir)
+KNOWN_FINDINGS=(
+  "WriterCloseIdempotentInv@stream:WriterCloseIdempotent=TRUE"
+)
+
+ONLY=
+if [[ ${1:-} == --only ]]; then
+  ONLY=${2:?usage: check-giofs [--only PROPERTY]}
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+SKILL_DIR="$ROOT/.agents/skills/verify-giofs"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
+
+die() { echo "error: $*" >&2; exit 2; }
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
+fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256."
+
+anchor() {
+  [[ -f "$ROOT/$1" ]] && perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+STREAM=internal/giofs/stream.go
+GIOFS=internal/giofs/giofs.go
+READER=internal/giofs/reader.go
+FUNC_BODY='(?:(?!\n\}\n).)*?'
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+
+flag CancellableRefsForAfterFunc "$(anchor $STREAM 'func Cancellable\(ctx context\.Context\)[^\{]*\{'"$FUNC_BODY"'c\.Ref\(\)\s*stop := context\.AfterFunc')"
+flag AfterFuncCancels "$(anchor $STREAM 'stop := context\.AfterFunc\(ctx, func\(\) \{\s*defer c\.Unref\(\)\s*c\.Cancel\(\)')"
+flag AfterFuncUnrefs "$(anchor $STREAM 'stop := context\.AfterFunc\(ctx, func\(\) \{\s*defer c\.Unref\(\)')"
+flag ReleaseCallsStop "$(anchor $STREAM 'return c, func\(\) \{\s*if stop\(\) \{')"
+flag ReleaseDropsAfterRef "$(anchor $STREAM 'if stop\(\) \{\s*c\.Unref\(\)')"
+flag ReleaseChecksStop "$(anchor $STREAM 'return c, func\(\) \{\s*if stop\(\) \{\s*c\.Unref\(\)[^\n]*\n\s*\}\s*c\.Unref\(\)')"
+flag ReaderCloseIdempotent "$(anchor $STREAM 'func \(r \*StreamReader\) Close\(\) error \{\s*if r\.s == nil \{\s*return nil')"
+flag ReaderCloseClearsStream "$(anchor $STREAM 'func \(r \*StreamReader\) Close\(\) error \{'"$FUNC_BODY"'r\.s\.Unref\(\)\s*r\.s = nil')"
+flag WriterCloseIdempotent "$(anchor $STREAM 'func \(w \*StreamWriter\) Close\(\) error \{\s*if w\.s == nil \{\s*return nil')"
+flag FileInitErrorCloses "$(anchor $GIOFS 'err := file\.init\(fpath\)\s*if err != nil \{\s*file\.Close\(\)\s*return nil, err')"
+flag FileCloseDropsGFile "$(anchor $GIOFS 'if file\.file != nil \{\s*unref\(file\.file\)\s*file\.file = nil')"
+flag FileCloseIdempotent "$(all \
+  "$(anchor $GIOFS 'if file\.stream != nil \{'"$FUNC_BODY"'file\.stream = nil')" \
+  "$(anchor $GIOFS 'if file\.children != nil \{'"$FUNC_BODY"'file\.children = nil')" \
+  "$(anchor $GIOFS 'if file\.release != nil \{\s*file\.release\(\)\s*file\.release = nil')")"
+flag ClosedFileReturnsInvalid "$(all \
+  "$(anchor $GIOFS 'func \(file \*file\) Read\(buf \[\]byte\) \(int, error\) \{\s*if file\.stream == nil \{\s*return 0, fs\.ErrInvalid')" \
+  "$(anchor $GIOFS 'func \(file \*file\) ReadDir\(n int\)[^\{]*\{\s*if file\.children == nil \{\s*return nil, fs\.ErrInvalid')")"
+flag DirReaderRefsFile "$(anchor $READER 'func dirReader\('"$FUNC_BODY"'ref\(file\)\s*go func\(\) \{')"
+flag DirReaderUnrefsFile "$(anchor $READER 'go func\(\) \{\s*defer unref\(file\)')"
+flag DirReaderCancelsPipe "$(anchor $READER 'context\.AfterFunc\(ctx, func\(\) \{ w\.Close\(\) \}\)')"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-28s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/GioFS.tla" "$OUT/"
+
+props_for() {
+  case $1 in
+    cancellable) echo "NoUseAfterFree NoRefLeak CancelReachesGIO ReleaseStopsCancel" ;;
+    stream) echo "ReaderCloseIdempotentInv WriterCloseIdempotentInv NoRefLeak" ;;
+    file) echo "NoUseAfterFree NoRefLeak ClosedFileRefuses" ;;
+    dir) echo "NoUseAfterFree NoRefLeak" ;;
+  esac
+}
+
+finding_overrides() {
+  local key="$1@$2" e
+  for e in "${KNOWN_FINDINGS[@]}"; do
+    [[ ${e%%:*} == "$key" ]] && { echo "${e#*:}"; return 0; }
+  done
+  return 1
+}
+
+write_cfg() {
+  local name=$1 part=$2 overrides=$3 kv k v; shift 3
+  local -A c=()
+  for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; c[$k]=${!v}; done
+  IFS=, read -ra kvs <<<"$overrides"
+  for kv in "${kvs[@]}"; do [[ -n $kv ]] && c[${kv%%=*}]=${kv#*=}; done
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  Part = \"$part\""
+    for k in "${FLAG_NAMES[@]}"; do echo "  $k = ${c[$k]}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tlc() {
+  local name=$1 part=$2 overrides=$3; shift 3
+  write_cfg "$name" "$part" "$overrides" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning GioFS.tla) >"$OUT/$name.out" 2>&1 || true
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+status=0
+start=$SECONDS
+for part in "${PARTS[@]}"; do
+  read -ra props <<<"$(props_for "$part")"
+  if [[ -n $ONLY ]]; then
+    found=0
+    for p in "${props[@]}"; do [[ $p == "$ONLY" ]] && found=1; done
+    (( found )) || continue
+    res=$(run_tlc "$part-$ONLY" "$part" "" "$ONLY")
+    case $res in
+      none) echo "PASS  $ONLY ($part)" ;;
+      tool-error) echo "TOOL ERROR in $part, see $OUT/$part-$ONLY.out"; status=2 ;;
+      *) echo "FAIL  $res ($part, counterexample: $OUT/$part-$ONLY.out)"; status=1 ;;
+    esac
+    continue
+  fi
+
+  pass=()
+  declare -A ctrl_groups=()
+  for p in "${props[@]}"; do
+    if ov=$(finding_overrides "$p" "$part"); then
+      res=$(run_tlc "$part-find-$p" "$part" "" "$p")
+      case $res in
+        "$p") echo "KNOWN FINDING still present: $p ($part, $OUT/$part-find-$p.out)" ;;
+        none) echo "FIXED? $p ($part) now passes — confirm with a test and remove from KNOWN_FINDINGS"; status=1 ;;
+        tool-error) echo "TOOL ERROR checking $p in $part, see $OUT/$part-find-$p.out"; status=2 ;;
+        *) echo "FAIL  $res while checking $p ($part, $OUT/$part-find-$p.out)"; status=1 ;;
+      esac
+      ctrl_groups["$ov"]+="$p "
+    else
+      pass+=("$p")
+    fi
+  done
+  if (( ${#pass[@]} > 0 )); then
+    res=$(run_tlc "$part-main" "$part" "" "${pass[@]}")
+    case $res in
+      none) echo "PASS  ${pass[*]} ($part)" ;;
+      tool-error) echo "TOOL ERROR in $part, see $OUT/$part-main.out"; status=2 ;;
+      *) echo "FAIL  $res ($part, counterexample: $OUT/$part-main.out)"; status=1 ;;
+    esac
+  fi
+  idx=0
+  for ov in "${!ctrl_groups[@]}"; do
+    idx=$((idx + 1))
+    read -ra cprops <<<"${ctrl_groups[$ov]}"
+    res=$(run_tlc "$part-ctrl-$idx" "$part" "$ov" "${cprops[@]}")
+    case $res in
+      none) echo "PASS  ${cprops[*]} ($part with $ov)" ;;
+      tool-error) echo "TOOL ERROR in $part control, see $OUT/$part-ctrl-$idx.out"; status=2 ;;
+      *) echo "FAIL  $res ($part with $ov, counterexample: $OUT/$part-ctrl-$idx.out)"; status=1 ;;
+    esac
+  done
+  unset ctrl_groups
+done
+
+echo "model checked in $((SECONDS - start))s"
+
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+fi
+exit $status

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Model-checks .agents/skills/verify-connection/model/Connection.tla
-# with TLC. The model's guard constants are read from the code, so removing a
-# guard in the code turns its constant FALSE and the check shows what breaks.
+# Model-checks .agents/skills/verify-connection/model/Connection.tla and
+# AppBusLifecycle.tla with TLC. The models' guard constants are read from the
+# code, so removing a guard in the code turns its constant FALSE and the check
+# shows what breaks.
 set -euo pipefail
 
 # The latest stable tla2tools.jar release. Upstream's v1.8.0 and rolling tags
@@ -13,12 +14,17 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 # The tailscale.com version whose daemon behavior the model describes.
 MODELED_TAILSCALE=v1.106.7
 
-# Properties the current code is known to break, as PROPERTY:CONSTANT.
-# The property must hold with the CONSTANT FALSE and is expected to fail
-# with it TRUE. Remove an entry once the code is fixed and the check passes it.
-KNOWN_FINDINGS=()
+# Properties the current code is known to break, as PROPERTY:CONTROL_OVERRIDES.
+KNOWN_FINDINGS=(
+  "OfflineIdleAndCleared:OfflineIgnoresFiles=TRUE"
+)
+AUX_APP_FINDINGS=(
+  "SpinnerShownOnOpen:ActivateSyncsSpinner=TRUE"
+)
 
 PROPERTIES=(OfflineIdleAndCleared NeedsAuthPromptsLogin LoginSeesBrowseURL SetRunningHoldReleases DaemonReconnectResyncs NoDeadlock)
+AUX_APP_PROPS=(OperatorCheckedOnce SpinCountsWork SpinnerShownOnOpen HideWindowOnlyFirstActivate)
+AUX_BUS_PROPS=(WatchStateIdentityClearsPeers OnlineWaiterNeverMisses SetRunningSerializedAndUnblocks)
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
@@ -69,11 +75,14 @@ POLL=internal/tsutil/poller.go
 FILES=internal/tsutil/files.go
 FUNC_BODY='(?:(?!\n\}\n).)*?'
 FLAG_NAMES=()
+AUX_FLAG_NAMES=()
 flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+aux_flag() { AUX_FLAG_NAMES+=("$1"); printf -v "AUX_$1" %s "$2"; }
 
 flag OfflineClearsEngine "$(anchor $APP 'a\.waiting = nil\s*a\.engine = nil')"
 flag OfflineClearsWaiting "$(anchor $APP 'if !online \{\s*\/\/[^\n]*\n\s*a\.waiting = nil')"
 flag OfflineIgnoresEngine "$(anchor $APP 'case \*tsutil\.EngineStatus:\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if !a\.online \{\s*return')"
+flag OfflineIgnoresFiles "$(anchor $APP 'case \*tsutil\.FileStatus:\s*(?:\/\/[^\n]*\n\s*)*if !a\.online \{\s*return')"
 flag WindowClearsEngine "$(anchor $WIN 'if !status\.Online\(\) \{\s*\/\/[^\n]*\n\s*win\.engine = nil')"
 flag NeedsAuthPrompts "$(all \
   "$(anchor $APP 'func \(a \*App\) setRunning\('"$FUNC_BODY"'if status\.NeedsAuth\(\) \{\s*gutil\.IdleAdd\(func\(\) \{\s*Confirmation\{')" \
@@ -86,7 +95,7 @@ login_waits_after_start() {
     echo TRUE
     return
   fi
-  if [[ $(anchor $BUS 'func \(b \*Bus\) WaitBrowseURL\(ctx context.Context, fn func\(context.Context\) error\) \(string, error\) \{\s*(?:\/\/[^\n]*\n\s*)*if err := fn\(') == TRUE ]]; then
+  if [[ $(anchor $BUS 'func \(b \*Bus\) WaitBrowseURL\(ctx context\.Context, fn func\(context\.Context\) error\) \(string, error\) \{\s*(?:\/\/[^\n]*\n\s*)*if err := fn\(') == TRUE ]]; then
     echo TRUE
     return
   fi
@@ -103,28 +112,34 @@ flag FilesGatedOnline "$(all \
   "$(anchor $FILES 'func \(r \*filesRun\) online\(\) bool \{\s*latest := r\.f\.Bus\.latest\.Load\(\)\s*return latest != nil && latest\.Online\(\)')" \
   "$(anchor $FILES 'if !r\.online\(\)')")"
 
+# Companion AppBusLifecycle.tla code facts
+aux_flag OperatorCheckLatched "$(anchor $APP 'if online && !a\.operatorCheck \{\s*a\.operatorCheck = true')"
+aux_flag SpinPairsStopSpin "$(all \
+  "$(anchor $APP 'func \(a \*App\) spin\(\) \{\s*gutil\.IdleAdd\(func\(\) \{\s*a\.spinnum\+\+')" \
+  "$(anchor $APP 'func \(a \*App\) stopSpin\(\) \{\s*gutil\.IdleAdd\(func\(\) \{\s*a\.spinnum--')")"
+aux_flag ActivateSyncsSpinner "$(anchor $APP 'func \(a \*App\) onAppActivate\('"$FUNC_BODY"'WorkSpinner\.SetVisible\(a\.spinnum > 0\)')"
+aux_flag HideWindowConsumedOnce "$(anchor $APP 'if hideWindow \{\s*hideWindow = false\s*return\s*\}')"
+aux_flag SelfChangeClearsPeers "$(anchor $POLL 'if s\.self\.Valid\(\) && nv\.Valid\(\) && !sameSelfNode\(s\.self, nv\) \{\s*(?:\/\/[^\n]*\n\s*)*clear\(s\.Peers\)\s*clear\(s\.FileTargets\)')"
+aux_flag OnlineSubscribesFirst "$(anchor $BUS 'func \(b \*Bus\) Online\(ctx context\.Context\)'"$FUNC_BODY"'s := b\.signals\(\)\s*if latest := b\.latest\.Load\(\)')"
+aux_flag SetRunningChecksStopped "$(all \
+  "$(anchor $BUS 'func \(b \*Bus\) SetRunning\('"$FUNC_BODY"'case <-b\.stopped:\s*return context\.Canceled')" \
+  "$(anchor $BUS 'case <-b\.stopped:\s*case b\.holds <- -1:')")"
+
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
-  v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+  v="FLAG_$k"; printf '  %-28s %s\n' "$k" "${!v}"
+done
+for k in "${AUX_FLAG_NAMES[@]}"; do
+  v="AUX_$k"; printf '  %-28s %s\n' "$k" "${!v}"
 done
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$SKILL_DIR/model/Connection.tla" "$OUT/"
+cp "$SKILL_DIR/model/Connection.tla" "$SKILL_DIR/model/AppBusLifecycle.tla" "$OUT/"
 
 # write_cfg NAME OVERRIDES INVARIANTS...
-# OVERRIDES is a comma-separated list of CONSTANT=VALUE, or empty.
 write_cfg() {
   local name=$1 overrides=$2; shift 2
   {
-    echo "SPECIFICATION Spec"
-    echo "CONSTANTS"
-    echo "  MaxToggles = 2"
-    echo "  MaxLogins = 2"
-    echo "  MaxDrops = 1"
-    echo "  MaxEngine = 1"
-    echo "  MaxFiles = 1"
-    echo "  MaxRemovals = 1"
-    echo "  AtomicUI = FALSE"
     declare -A ov=()
     if [[ -n $overrides ]]; then
       local pair
@@ -133,6 +148,15 @@ write_cfg() {
         ov[${pair%%=*}]=${pair#*=}
       done
     fi
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  MaxToggles = ${ov[MaxToggles]:-2}"
+    echo "  MaxLogins = ${ov[MaxLogins]:-2}"
+    echo "  MaxDrops = ${ov[MaxDrops]:-1}"
+    echo "  MaxEngine = ${ov[MaxEngine]:-1}"
+    echo "  MaxFiles = ${ov[MaxFiles]:-1}"
+    echo "  MaxRemovals = ${ov[MaxRemovals]:-1}"
+    echo "  AtomicUI = FALSE"
     local k v
     for k in "${FLAG_NAMES[@]}"; do
       v="FLAG_$k"
@@ -143,13 +167,36 @@ write_cfg() {
   } >"$OUT/$name.cfg"
 }
 
-# run NAME OVERRIDES INVARIANTS...: prints the violated invariant,
-# "none", or "tool-error".
-run() {
-  local name=$1; shift
-  write_cfg "$name" "$@"
+write_aux_cfg() {
+  local name=$1 part=$2 maxops=$3 overrides=$4; shift 4
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  Part = \"$part\""
+    echo "  MaxOps = $maxops"
+    declare -A ov=()
+    if [[ -n $overrides ]]; then
+      local pair
+      IFS=',' read -ra pairs <<<"$overrides"
+      for pair in "${pairs[@]}"; do
+        ov[${pair%%=*}]=${pair#*=}
+      done
+    fi
+    local k v
+    for k in "${AUX_FLAG_NAMES[@]}"; do
+      v="AUX_$k"
+      echo "  $k = ${ov[$k]:-${!v}}"
+    done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tla() {
+  local mod=$1 name=$2
   (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
-    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning Connection.tla) >"$OUT/$name.out" 2>&1 || true
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning "$mod") >"$OUT/$name.out" 2>&1 || true
+  rm -rf "$OUT/meta-$name"
   if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
     echo none
   elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
@@ -159,38 +206,92 @@ run() {
   fi
 }
 
-if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); fi
-is_known() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }
+run() { local name=$1; shift; write_cfg "$name" "$@"; run_tla Connection.tla "$name"; }
+run_aux() { local name=$1; shift; write_aux_cfg "$name" "$@"; run_tla AppBusLifecycle.tla "$name"; }
 
-expected=()
-for p in "${PROPERTIES[@]}"; do is_known "$p" || expected+=("$p"); done
-[[ -n $ONLY ]] && expected=("$ONLY")
+if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); AUX_APP_FINDINGS=(); fi
+is_known() {
+  local p=$1; shift
+  local x; for x in "$@"; do [[ ${x%%:*} == "$p" ]] && return 0; done; return 1
+}
+contains() { local p=$1; shift; local x; for x in "$@"; do [[ $x == "$p" ]] && return 0; done; return 1; }
 
 status=0
 start=$SECONDS
-result=$(run main "" "${expected[@]}")
-case $result in
-  none) echo "PASS  ${expected[*]}" ;;
-  tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
-  *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
-esac
 
-for entry in "${KNOWN_FINDINGS[@]}"; do
-  f=${entry%%:*} bound=${entry#*:}
-  r=$(run "$f-without-$bound" "$bound=FALSE" "$f")
-  case $r in
-    none) echo "PASS  $f with $bound FALSE" ;;
-    tool-error) echo "TOOL ERROR, see $OUT/$f-without-$bound.out"; status=2 ;;
-    *) echo "FAIL  $r with $bound FALSE (counterexample: $OUT/$f-without-$bound.out)"; [[ $status == 0 ]] && status=1 ;;
+if [[ -z $ONLY ]] || contains "$ONLY" "${PROPERTIES[@]}"; then
+  expected=()
+  for p in "${PROPERTIES[@]}"; do is_known "$p" "${KNOWN_FINDINGS[@]}" || expected+=("$p"); done
+  [[ -n $ONLY ]] && expected=("$ONLY")
+
+  main_ov=""
+  if [[ -z $ONLY ]] && is_known OfflineIdleAndCleared "${KNOWN_FINDINGS[@]}"; then
+    main_ov="MaxFiles=0"
+  fi
+  result=$(run main "$main_ov" "${expected[@]}")
+  case $result in
+    none) echo "PASS  ${expected[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/main.out"; status=2 ;;
+    *) echo "FAIL  $result (counterexample: $OUT/main.out)"; status=1 ;;
   esac
-  r=$(run "$f" "$bound=TRUE" "$f")
-  case $r in
-    "$f") echo "KNOWN FINDING still present: $f with $bound TRUE (counterexample: $OUT/$f.out)" ;;
-    none) echo "FIXED? $f now passes with $bound TRUE. Confirm the fix with a test, then remove it from KNOWN_FINDINGS and the findings in SKILL.md."; status=1 ;;
-    tool-error) echo "TOOL ERROR, see $OUT/$f.out"; status=2 ;;
-    *) echo "FAIL  $r while checking $f (counterexample: $OUT/$f.out)"; [[ $status == 0 ]] && status=1 ;;
+
+  for entry in "${KNOWN_FINDINGS[@]}"; do
+    f=${entry%%:*} ov=${entry#*:}
+    r=$(run "find-$f" "MaxToggles=1,MaxLogins=1" "$f")
+    case $r in
+      "$f") echo "KNOWN FINDING still present: $f (counterexample: $OUT/find-$f.out)" ;;
+      none) echo "FIXED? $f now passes on current code. Confirm with a test, then remove from KNOWN_FINDINGS."; status=1 ;;
+      tool-error) echo "TOOL ERROR, see $OUT/find-$f.out"; status=2 ;;
+      *) echo "FAIL  $r while checking $f (counterexample: $OUT/find-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+    r=$(run "ctrl-$f" "MaxToggles=1,MaxLogins=1,$ov" "$f")
+    case $r in
+      none) echo "PASS  $f (with $ov)" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/ctrl-$f.out"; status=2 ;;
+      *) echo "FAIL  $r with $ov (counterexample: $OUT/ctrl-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  done
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_APP_PROPS[@]}"; then
+  app_exp=()
+  for p in "${AUX_APP_PROPS[@]}"; do is_known "$p" "${AUX_APP_FINDINGS[@]}" || app_exp+=("$p"); done
+  [[ -n $ONLY ]] && app_exp=("$ONLY")
+  result=$(run_aux aux-app app 5 "" "${app_exp[@]}")
+  case $result in
+    none) echo "PASS  [app] ${app_exp[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/aux-app.out"; status=2 ;;
+    *) echo "FAIL  [app] $result (counterexample: $OUT/aux-app.out)"; [[ $status == 0 ]] && status=1 ;;
   esac
-done
+  for entry in "${AUX_APP_FINDINGS[@]}"; do
+    f=${entry%%:*} ov=${entry#*:}
+    r=$(run_aux "find-$f" app 5 "" "$f")
+    case $r in
+      "$f") echo "KNOWN FINDING still present: [app] $f (counterexample: $OUT/find-$f.out)" ;;
+      none) echo "FIXED? [app] $f now passes on current code. Confirm with a test, then remove from AUX_APP_FINDINGS."; status=1 ;;
+      tool-error) echo "TOOL ERROR, see $OUT/find-$f.out"; status=2 ;;
+      *) echo "FAIL  [app] $r while checking $f (counterexample: $OUT/find-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+    r=$(run_aux "ctrl-$f" app 5 "$ov" "$f")
+    case $r in
+      none) echo "PASS  [app] $f (with $ov)" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/ctrl-$f.out"; status=2 ;;
+      *) echo "FAIL  [app] $r with $ov (counterexample: $OUT/ctrl-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  done
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_BUS_PROPS[@]}"; then
+  bus_exp=("${AUX_BUS_PROPS[@]}")
+  [[ -n $ONLY ]] && bus_exp=("$ONLY")
+  result=$(run_aux aux-bus bus 5 "" "${bus_exp[@]}")
+  case $result in
+    none) echo "PASS  [bus] ${bus_exp[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/aux-bus.out"; status=2 ;;
+    *) echo "FAIL  [bus] $result (counterexample: $OUT/aux-bus.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
+fi
+
 echo "model checked in $((SECONDS - start))s"
 
 # Coverage drift: covered code changed since the sync commit in SKILL.md.

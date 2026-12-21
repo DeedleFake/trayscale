@@ -22,46 +22,47 @@ From the repo root:
 .agents/skills/verify-ui-mirrors/scripts/check-ui-mirrors [RUNS]
 ```
 
-`RUNS` is the number of sequences per test, 500 by default, and takes about 20 seconds. The script sets `TRAYSCALE_MIRROR_RUNS`, which both tests read. It needs `go`, GTK 4, libadwaita, and a display. Without `DISPLAY` or `WAYLAND_DISPLAY`, it runs the tests under `xvfb-run`. The tests need a libadwaita with `AdwViewSwitcherSidebar`. If the system's is older, point puregotk at a newer one as the `drive-trayscale` skill describes. The script fails if a test skips, since that means GTK didn't start.
+This runs both:
+1. The TLA+ model `model/UIMirrors.tla` (~7 seconds, requires Java 11+, `perl`, `curl`), checking `MainWindow` sidebar/search/`ShowPage`/`holdSidebar`/action-group/dispose (`sidebar`), `gobj.List` sorted mirror & item-finalize lifecycle (`list`), and the local single-call state machines `listmodels.UpdateStrings`, `locale.SanitizeEnvironment`, and `metadata.ReleaseNotes` (`local`). Pass `--model-only` (or `--only <property>`) to run the TLA+ model without GTK.
+2. The generated GTK mirror tests (`TestListMirror` and `TestSidebarMirror`), `RUNS` sequences per test (500 by default, ~20 seconds). They need `go`, GTK 4, libadwaita with `AdwViewSwitcherSidebar`, and a display (or `xvfb-run`).
+
+Read every TLA+ result with the `/statechart` skill to turn a violation into its shortest path in plain words or inspect the reachable state graph.
 
 ## Read the result
 
-- `ok` for both packages means every copy matched GTK after every step.
-- A failure names the seed, the steps or `Set` calls so far, and the first copy that differs. To replay it, run the test with the same `TRAYSCALE_MIRROR_RUNS`. Sequences are numbered from seed 0, so seed N fails first in any run with more than N sequences.
-- A panic after a failure can come from the window's cleanup on the broken state. Fix the reported failure first.
+- For the TLA+ model: `PASS` lists properties holding in every reachable state; `KNOWN FINDING still present` marks `ReleaseNotesOnlyFromReleaseDesc` below (paired with passing control `ReleaseDescClearedOnEnd=TRUE`); `FAIL` points to the counterexample `.out` file in `.agents/skills/verify-ui-mirrors/out/`.
+- For the Go mirror tests: `ok` for both packages means every copy matched GTK after every step. A failure names the seed, the steps or `Set` calls so far, and the first copy that differs.
 
 ## What it checks
 
 | Check | Harm when broken |
 |---|---|
-| `List.All` and `Len` give the values sorted and deduplicated by the list's compare function, and the store holds the same items in the same order. | Lists show stale, missing, or doubled rows. |
-| A key that stays keeps its store item, and the list box rebuilds rows only for added keys and changed values. | Rows lose focus and scroll position on every update, or show old values. |
-| No store item outlives its entry, and none outlive `Unref`. | Memory leaks. |
-| `stackOrder` is the stack's pages in order, and those are `sidebarLayout`'s pages. | The sidebar shows the wrong peers or order, and later restacks remove or keep the wrong pages. |
-| Each page's section header, and its `stackSections` entry, is the layout's, and `stackPages` holds the page's `AdwViewStackPage`. | Headers stay on the wrong page or vanish. |
-| The visible page is in the stack, and the sidebar is attached to it with no hold left. | The window shows a hidden page, or the sidebar stops following the stack. |
-| Each peer page's sidebar title, needs-attention dot, icon, page title, exit node row, exit switch, and last seen row match its peer. | A peer shows an old name, icon, or exit node state. |
+| `SidebarMatchesLayout`, `ShowPageRevealsTarget`, `ActionsMatchVisible`, `SidebarRefsClean` (`UIMirrors.tla` `sidebar`) | Peer search bar/button/query drift, `ShowPage` fails while searching, `holdSidebar` leaves sidebar detached, `"peer"` action group lags visible page, or `Dispose` leaks page/stack refs. |
+| `ListMatchesStoreAndRows`, `ListNoItemLeak` (`UIMirrors.tla` `list`) & `TestListMirror` | `gobj.List` shows stale, missing, or doubled rows, loses item identity, or leaks `items.values` entries. |
+| `UpdateStringsCorrect`, `SanitizeLocaleCorrect`, `ReleaseNotesOnlyFromReleaseDesc` (`UIMirrors.tla` `local`) | `UpdateStrings` drops or duplicates strings; `SanitizeEnvironment` leaves an unsupported libc locale or drops user language; `ReleaseNotes` leaks raw XML tags into the About dialog. |
+| `TestSidebarMirror` | `stackOrder`, `stackSections`, `stackPages`, visible page, and `PeerPage` chrome drift from GTK over random tailnet updates. |
 
 ## Break tests
 
-Each of these edits made the named test fail at the first sequences, and was then reverted:
+Each of these edits made the named check fail, and was then reverted:
 
-- Dropping `l.store.ItemsChanged` from `List.Set`: `TestListMirror`, a row shows an old value.
-- Dropping `win.PeersStack.Remove(page.Widget())` from `restack`: `TestSidebarMirror`, `stackOrder` differs from the stack.
-- Dropping `page.stackPage.SetNeedsAttention(exitNode)` from `PeerPage.updateIPN`: `TestSidebarMirror`, a peer that becomes the exit node while hidden has no needs-attention dot when shown again.
+- Dropping `l.store.ItemsChanged` from `List.Set`: `TestListMirror` & `ListMatchesStoreAndRows`, a row shows an old value.
+- Dropping `win.PeersStack.Remove(page.Widget())` from `restack`: `TestSidebarMirror` & `SidebarMatchesLayout`, `stackOrder` differs from the stack.
+- Dropping `page.stackPage.SetNeedsAttention(exitNode)` from `PeerPage.updateIPN`: `TestSidebarMirror` & `/verify-page-caches`, a peer that becomes the exit node while hidden has no needs-attention dot when shown again.
 
-## Not covered
+## Findings
 
-- The self page and the Mullvad page, including `MullvadPage`'s `rowsByPtr`, `locsByPtr`, and `activeCountry`. Driving them needs a status with a self node, which `tsutil.IPNStatus` doesn't let a test outside `tsutil` build.
-- User input. The steps change the tailnet and the window's filters, not switches or rows. How preference switches handle toggles is checked by `/verify-switch-sync`.
-- Profile switches and the window being recreated.
+1. **`ReleaseNotesOnlyFromReleaseDesc` (known finding, `UIMirrors.tla` `local`):** In `metadata.ReleaseNotes()` (`internal/metadata/metadata.go:58-65`), encountering the top-level `<component><description>` sets `description = true`, and its closing `</description>` does **not** reset `description = false` because `release == ""` skips `if release != "" && t.Name.Local == "description"`. When the first `<release>` later opens, `description` is already `true`, so any child element before the release's `<description>` (such as `<url type="details">` or `<issues>`, or a release lacking `<description>`) is written verbatim into the release-notes buffer. The control run with `ReleaseDescClearedOnEnd=TRUE` passes.
 
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `5f34a54`
 
-Move the sync commit forward after you confirm, at the new commit, that the steps and checks still reach the code below. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
+Move the sync commit forward after you confirm, at the new commit, that the models, code facts, and tests still reach the code below. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
 - `internal/gobj/list.go`: `List`, `NewList`, `Set`, `Len`, `All`, `Unref`, `BindListBox`
-- `internal/ui/mainwindow.go`: `updatePeers`, `applyLayout`, `restack`, `addPage`, `removePage`, `restoreVisible`, `applySections`, `holdSidebar`, `viewStackPages`, `SetShowOffline`, `setPeerQuery`, `sidebarLayout`, `sidebarNames`
+- `internal/ui/mainwindow.go`: `initPeerSearch`, `OpenPeerSearch`, `ShowPage`, `updatePeers`, `applyLayout`, `restack`, `addPage`, `removePage`, `restoreVisible`, `applySections`, `holdSidebar`, `viewStackPages`, `SetShowOffline`, `setPeerQuery`, `sidebarLayout`, `sidebarNames`, `Dispose`, `visible-child-name` handler
 - `internal/ui/peerpage.go`: `PeerPage.Update`, `updateIPN`, `Bind`
+- `internal/listmodels/listmodels.go`: `UpdateStrings`
+- `internal/locale/locale.go`: `SanitizeEnvironment`
+- `internal/metadata/metadata.go`: `ReleaseNotes`, `tokens`, `writeToken`

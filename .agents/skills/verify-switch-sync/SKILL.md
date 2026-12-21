@@ -89,22 +89,27 @@ GtkSwitch's side, read from `gtk/gtkswitch.c` at GTK 4.0.0 and 4.18.6 and confir
 - After `SetActive(!s)` on a failure, the nested `state-set` matches `state` and goes to the class handler. The model shows that as the handle moving back.
 - When `SetStateFirst` is FALSE, the model stops tracking what the second call does to the widget. `NoCallFromUpdate` has already failed by then.
 
+## Companion model (`model/SwitchCoupling.tla`)
+
+`scripts/check-switch-sync` also runs `model/SwitchCoupling.tla` (~2 seconds), closing two gaps of the single-switch model:
+
+- **Two coupled switches at once:** a peer/Mullvad page's exit-node switch (`PeerDisablesAdvertise`) and `SelfPage`'s `AdvertiseExitNodeRow` (`AdvertiseDisablesExit`), including partial failures where step 1 succeeds and step 2 fails (`CoupledSwitchesMatchPrefs`, `ExitAndAdvertiseMutuallyExclusive`, `NoCoupledCallFromUpdate` — all PASS).
+- **`Bus.SetRunning` hold:** pausing status publishing while switches are toggled and flushing `pending` once `holds == 0` (`HoldFlushesPending`).
+
 ## Not covered
 
-- Two switches at once. Turning a peer or Mullvad switch on also turns `Advertise exit node` off, which only reaches the self page's switch through a later status.
 - A click whose animation is cut short by a status update. GTK ends the animation, so that click does nothing, which the model allows but no property checks.
-- `Bus.SetRunning` holding publishing during `tailscale up` and `down`. The model has no hold.
-- Whether the rest of a page shows the right status. `/verify-ui-mirrors` checks the sidebar and peer page chrome.
+- Whether the rest of a page shows the right status. `/verify-page-caches` and `/verify-ui-mirrors` check the sidebar and page caches.
 
 ## Coverage
 
-Sync commit: `6b8fed8`
+Sync commit: `5f34a54`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
 - `internal/ui/widgets.go`: `cachedSwitch`, `cachedSwitch.set`
-- `internal/ui/selfpage.go`: `connectSwitch`, the `set` calls in `UpdateIPN`
+- `internal/ui/selfpage.go`: `connectSwitch`, `AdvertiseExitNodeRow` pre-disable, the `set` calls in `UpdateIPN`
 - `internal/ui/peerpage.go`: the `Use as exit node` switch's handler, `updateIPN`
 - `internal/ui/mullvadpage.go`: each node's switch handler, the `set` call in `Update`
-- `internal/tsutil/bus.go`: `Bus.Run`, `Bus.publish`
+- `internal/tsutil/bus.go`: `Bus.Run`, `Bus.publish`, `SetRunning` hold flush
 - `go.mod`: the `tailscale.com` version

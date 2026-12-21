@@ -1,34 +1,234 @@
 #!/usr/bin/env bash
-# Runs the generated mirror tests, TestListMirror in internal/gobj and
-# TestSidebarMirror in internal/ui, with more generated sequences than
-# a plain go test run. The first argument sets how many (default 500).
+# Runs the TLA+ model UIMirrors.tla (sidebar/search, gobj.List, and local
+# state machines in listmodels, locale, metadata) and the generated GTK mirror
+# tests (TestListMirror in internal/gobj and TestSidebarMirror in internal/ui).
+# Usage: check-ui-mirrors [--model-only] [--only PROPERTY] [RUNS]
 set -euo pipefail
 
-RUNS=${1:-500}
-[[ $RUNS =~ ^[1-9][0-9]*$ ]] || { echo "usage: check-ui-mirrors [RUNS]" >&2; exit 2; }
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+MODEL_ONLY=0
+ONLY=
+RUNS=500
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --model-only) MODEL_ONLY=1; shift ;;
+    --only) ONLY=${2:?usage: check-ui-mirrors [--model-only] [--only PROPERTY] [RUNS]}; MODEL_ONLY=1; shift 2 ;;
+    [1-9]*) RUNS=$1; shift ;;
+    *) echo "usage: check-ui-mirrors [--model-only] [--only PROPERTY] [RUNS]" >&2; exit 2 ;;
+  esac
+done
 
 ROOT=$(git rev-parse --show-toplevel)
-cd "$ROOT"
+SKILL_DIR="$ROOT/.agents/skills/verify-ui-mirrors"
+OUT="$SKILL_DIR/out"
+WORKERS=${TLC_WORKERS:-auto}
 
-cmd=(go test -count=1 -v -run '^(TestListMirror|TestSidebarMirror)$' ./internal/gobj ./internal/ui)
-if [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
-  command -v xvfb-run >/dev/null || { echo "error: no display and no xvfb-run." >&2; exit 2; }
-  cmd=(xvfb-run -a "${cmd[@]}")
+die() { echo "error: $*" >&2; exit 2; }
+command -v java >/dev/null || die "java not found. Install a JDK 11 or newer."
+command -v perl >/dev/null || die "perl not found."
+
+JAR=${TLA2TOOLS_JAR:-"${XDG_CACHE_HOME:-$HOME/.cache}/trayscale/tla2tools-$TLA_VERSION.jar"}
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  echo "downloading tla2tools.jar $TLA_VERSION to $JAR"
+  curl -fsSL -o "$JAR.part" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$JAR.part" "$JAR"
 fi
+if command -v sha256sum >/dev/null; then
+  sum=$(sha256sum "$JAR" | cut -d' ' -f1)
+else
+  sum=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+fi
+[[ "$sum" == "$TLA_SHA256" ]] || die "$JAR has sha256 $sum, expected $TLA_SHA256. Delete it and rerun."
 
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+anchor() {
+  [[ -f "$ROOT/$1" ]] && perl -0777 -ne "exit(/$2/s ? 0 : 1)" "$ROOT/$1" && echo TRUE || echo FALSE
+}
+all() { local v; for v in "$@"; do [[ $v == TRUE ]] || { echo FALSE; return; }; done; echo TRUE; }
+
+WIN=internal/ui/mainwindow.go
+LIST=internal/gobj/list.go
+LM=internal/listmodels/listmodels.go
+LOC=internal/locale/locale.go
+META=internal/metadata/metadata.go
+FUNC_BODY='(?:(?!\n\}\n).)*?'
+FLAG_NAMES=()
+flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
+
+# Sidebar facts
+flag SearchBarClearsQuery "$(anchor $WIN 'if !searching \{\s*win\.PeerSearchEntry\.SetText\(""\)\s*win\.setPeerQuery\(""\)')"
+flag ShowPageClosesSearch "$(anchor $WIN 'func \(win \*MainWindow\) ShowPage\('"$FUNC_BODY"'if !slices\.Contains\(win\.stackOrder, name\) \{\s*win\.PeerSearchBar\.SetSearchMode\(false\)')"
+flag HoldSidebarNests "$(all \
+  "$(anchor $WIN 'if win\.sidebarHold == 0 \{\s*win\.PeersSidebar\.SetStack\(nil\)\s*\}\s*win\.sidebarHold\+\+')" \
+  "$(anchor $WIN 'win\.sidebarHold--\s*if win\.sidebarHold == 0 \{\s*win\.PeersSidebar\.SetStack\(win\.PeersStack\)')")"
+flag RestackRemovesOld "$(anchor $WIN 'func \(win \*MainWindow\) restack\('"$FUNC_BODY"'win\.PeersStack\.Remove\(page\.Widget\(\)\)')"
+flag AddPageUnrefsOldVP "$(anchor $WIN 'func \(win \*MainWindow\) addPage\('"$FUNC_BODY"'if old := win\.stackPages\[name\]; old != nil \{\s*old\.Unref\(\)')"
+flag VisibleSyncsActions "$(all \
+  "$(anchor $WIN 'ConnectNotify\(win\.PeersStack, "visible-child-name", func\(\) \{'"$FUNC_BODY"'win\.MainWindow\.InsertActionGroup\("peer", actions\)')" \
+  "$(anchor $WIN 'removeActionGroup\(&win\.MainWindow\.Widget, "peer"\)\s*\}\s*win\.PageMenuButton\.SetSensitive\(actions != nil\)')")"
+flag DisposeUnrefsAll "$(all \
+  "$(anchor $WIN 'func \(win \*MainWindow\) Dispose\(\) \{'"$FUNC_BODY"'for _, page := range win\.pages \{\s*page\.Widget\(\)\.Unref\(\)')" \
+  "$(anchor $WIN 'for _, vp := range win\.stackPages \{\s*vp\.Unref\(\)')" \
+  "$(anchor $WIN 'win\.profileModel\.Unref\(\)\s*win\.profileSortModel\.Unref\(\)')")"
+
+# gobj.List facts
+flag ListSortsAndCompacts "$(anchor $LIST 'want := slices\.SortedStableFunc\(slices\.Values\(values\), l\.cmp\)\s*want = slices\.CompactFunc\(want,')"
+flag ListNotifiesChange "$(anchor $LIST 'if l\.entries\[i\]\.val != v \{\s*setItem\(l\.entries\[i\]\.ptr, v\)\s*l\.entries\[i\]\.val = v\s*l\.store\.ItemsChanged\(uint32\(i\), 1, 1\)')"
+flag ListInsertUnrefsNew "$(anchor $LIST 'l\.store\.Insert\(uint32\(i\), o\)\s*o\.Unref\(\)')"
+flag ListFinalizeDeletesMap "$(anchor $LIST 'OverrideFinalize\(func\(o \*gobject\.Object\) \{\s*items\.Lock\(\)\s*delete\(items\.values, o\.GoPointer\(\)\)')"
+
+# Local single-call state machines facts
+flag UpdateStringsBackward "$(anchor $LM 'for i, v := range StringsBackward\(m\) \{\s*if state\[v\] == unwanted \{\s*m\.Remove\(i\)\s*continue\s*\}\s*state\[v\] = inModel')"
+flag UpdateStringsDedupNew "$(anchor $LM 'for _, v := range want \{\s*if state\[v\] == inModel \{\s*continue\s*\}\s*state\[v\] = inModel\s*m\.Append\(v\)')"
+flag SanitizeSavesLanguage "$(anchor $LOC 'if os\.Getenv\("LANGUAGE"\) == "" \{\s*if lang := languageFromLocale\(pref\); lang != "" \{\s*_ = os\.Setenv\("LANGUAGE", lang\)')"
+flag SanitizeFixesLCAll "$(anchor $LOC 'fallback := fallbackLibcLocale\(\)\s*_ = os\.Setenv\("LC_ALL", fallback\)\s*if v := os\.Getenv\("LANG"\); v != "" && !libcSupports\(v\) \{\s*_ = os\.Setenv\("LANG", fallback\)')"
+flag ReleaseDescClearedOnEnd "$(all \
+  "$(anchor $META 'if release != "" && t\.Name\.Local == "description"')" \
+  "$(anchor $META 'if t\.Name\.Local == "description" \{\s*description = false')")"
+
+echo "code facts (model constants):"
+for k in "${FLAG_NAMES[@]}"; do
+  v="FLAG_$k"; printf '  %-26s %s\n' "$k" "${!v}"
+done
+
+rm -rf "$OUT" && mkdir -p "$OUT"
+cp "$SKILL_DIR/model/UIMirrors.tla" "$OUT/"
+
+write_cfg() {
+  local name=$1 part=$2 maxops=$3 overrides=$4 kv k v; shift 4
+  local -A c
+  for k in "${FLAG_NAMES[@]}"; do v="FLAG_$k"; c[$k]=${!v}; done
+  IFS=, read -ra kvs <<<"$overrides"
+  for kv in "${kvs[@]}"; do [[ -n $kv ]] && c[${kv%%=*}]=${kv#*=}; done
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    echo "  Part = \"$part\""
+    echo "  MaxOps = $maxops"
+    for k in "${FLAG_NAMES[@]}"; do echo "  $k = ${c[$k]}"; done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
+run_tla() {
+  local name=$1; shift
+  write_cfg "$name" "$@"
+  (cd "$OUT" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config "$name.cfg" \
+    -workers "$WORKERS" -metadir "$OUT/meta-$name" -nowarning UIMirrors.tla) >"$OUT/$name.out" 2>&1 || true
+  rm -rf "$OUT/meta-$name"
+  if grep -q '^Model checking completed. No error has been found.' "$OUT/$name.out"; then
+    echo none
+  elif v=$(grep -oE '^Error: Invariant [A-Za-z]+ is violated' "$OUT/$name.out" | awk '{print $3}'); [[ -n $v ]]; then
+    echo "$v"
+  else
+    echo tool-error
+  fi
+}
+
+SIDEBAR_PROPS=(SidebarMatchesLayout ShowPageRevealsTarget ActionsMatchVisible SidebarRefsClean)
+LIST_PROPS=(ListMatchesStoreAndRows ListNoItemLeak)
+LOCAL_PROPS=(UpdateStringsCorrect SanitizeLocaleCorrect ReleaseNotesOnlyFromReleaseDesc)
+LOCAL_FINDINGS=("ReleaseNotesOnlyFromReleaseDesc:ReleaseDescClearedOnEnd=TRUE")
+if [[ -n $ONLY ]]; then LOCAL_FINDINGS=(); fi
+contains() { local p=$1; shift; local x; for x in "$@"; do [[ $x == "$p" ]] && return 0; done; return 1; }
+is_local_known() { local x; for x in "${LOCAL_FINDINGS[@]}"; do [[ ${x%%:*} == "$1" ]] && return 0; done; return 1; }
+
 status=0
-TRAYSCALE_MIRROR_RUNS=$RUNS "${cmd[@]}" >"$log" 2>&1 || status=$?
+start=$SECONDS
 
-grep -E '^(--- |ok |FAIL|panic:)|mirror_test\.go:[0-9]+:' "$log" || true
-if grep -q -- '--- SKIP' "$log"; then
-  echo "error: a mirror test skipped, so GTK did not start. Full output:" >&2
-  cat "$log" >&2
-  exit 2
+if [[ -z $ONLY ]] || contains "$ONLY" "${SIDEBAR_PROPS[@]}"; then
+  props=("${SIDEBAR_PROPS[@]}"); [[ -n $ONLY ]] && props=("$ONLY")
+  res=$(run_tla sidebar sidebar 4 "" "${props[@]}")
+  case $res in
+    none) echo "PASS  [sidebar] ${props[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/sidebar.out"; status=2 ;;
+    *) echo "FAIL  [sidebar] $res (counterexample: $OUT/sidebar.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
 fi
-if [[ $status != 0 ]] && ! grep -q -- '--- FAIL' "$log"; then
-  echo "error: go test failed without a test failure. Full output:" >&2
-  cat "$log" >&2
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${LIST_PROPS[@]}"; then
+  props=("${LIST_PROPS[@]}"); [[ -n $ONLY ]] && props=("$ONLY")
+  res=$(run_tla list list 4 "" "${props[@]}")
+  case $res in
+    none) echo "PASS  [list] ${props[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/list.out"; status=2 ;;
+    *) echo "FAIL  [list] $res (counterexample: $OUT/list.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
 fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${LOCAL_PROPS[@]}"; then
+  exp=()
+  for p in "${LOCAL_PROPS[@]}"; do
+    [[ -n $ONLY && $p != "$ONLY" ]] && continue
+    is_local_known "$p" || exp+=("$p")
+  done
+  if [[ ${#exp[@]} -gt 0 ]]; then
+    res=$(run_tla local local 2 "" "${exp[@]}")
+    case $res in
+      none) echo "PASS  [local] ${exp[*]}" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/local.out"; status=2 ;;
+      *) echo "FAIL  [local] $res (counterexample: $OUT/local.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  fi
+  for entry in "${LOCAL_FINDINGS[@]}"; do
+    f=${entry%%:*} ov=${entry#*:}
+    res=$(run_tla "find-$f" local 2 "" "$f")
+    case $res in
+      "$f") echo "KNOWN FINDING still present: [local] $f (counterexample: $OUT/find-$f.out)" ;;
+      none) echo "FIXED? [local] $f now passes. Confirm with a test, then remove from LOCAL_FINDINGS."; status=1 ;;
+      tool-error) echo "TOOL ERROR, see $OUT/find-$f.out"; status=2 ;;
+      *) echo "FAIL  [local] $res while checking $f (counterexample: $OUT/find-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+    res=$(run_tla "ctrl-$f" local 2 "$ov" "$f")
+    case $res in
+      none) echo "PASS  [local] $f (with $ov)" ;;
+      tool-error) echo "TOOL ERROR, see $OUT/ctrl-$f.out"; status=2 ;;
+      *) echo "FAIL  [local] $res with $ov (counterexample: $OUT/ctrl-$f.out)"; [[ $status == 0 ]] && status=1 ;;
+    esac
+  done
+fi
+
+echo "model checked in $((SECONDS - start))s"
+
+if [[ $MODEL_ONLY == 0 ]]; then
+  cd "$ROOT"
+  cmd=(go test -count=1 -v -run '^(TestListMirror|TestSidebarMirror)$' ./internal/gobj ./internal/ui)
+  if [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+    command -v xvfb-run >/dev/null || die "no display and no xvfb-run (pass --model-only to run only the TLA+ model)."
+    cmd=(xvfb-run -a "${cmd[@]}")
+  fi
+  log=$(mktemp)
+  trap 'rm -f "$log"' EXIT
+  go_status=0
+  TRAYSCALE_MIRROR_RUNS=$RUNS "${cmd[@]}" >"$log" 2>&1 || go_status=$?
+  grep -E '^(--- |ok |FAIL|panic:)|mirror_test\.go:[0-9]+:' "$log" || true
+  if grep -q -- '--- SKIP' "$log"; then
+    echo "error: a mirror test skipped, so GTK did not start. Full output:" >&2
+    cat "$log" >&2
+    exit 2
+  fi
+  if [[ $go_status != 0 ]] && ! grep -q -- '--- FAIL' "$log"; then
+    echo "error: go test failed without a test failure (if libadwaita is absent, rerun with --model-only). Full output:" >&2
+    cat "$log" >&2
+  fi
+  [[ $status == 0 ]] && status=$go_status
+fi
+
+# Coverage drift
+sync=$(sed -n 's/^Sync commit: `\([0-9a-f]*\)`.*/\1/p' "$SKILL_DIR/SKILL.md")
+covered=$(sed -n 's/^- `\([^`]*\)`:.*/\1/p' "$SKILL_DIR/SKILL.md" | sort -u)
+if [[ -n $sync ]] && git -C "$ROOT" cat-file -e "$sync^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086
+  drift=$(cd "$ROOT" && git diff --name-only "$sync" -- $covered)
+  if [[ -n $drift ]]; then
+    echo "covered code changed since sync commit $sync, so recheck the model against it:"
+    echo "$drift" | sed 's/^/  /'
+  fi
+else
+  echo "warning: sync commit '$sync' from SKILL.md is not in this clone; cannot check coverage drift."
+fi
+
 exit $status

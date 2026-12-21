@@ -6,7 +6,7 @@ The tray menu shows Switch account when Tailscale has more than one login profil
 
 - `tray-switch-account` shows a Switch account submenu only when more than one profile exists.
 - `tray-account-radios` lists each profile as a radio item under that submenu.
-- `tray-account-private` shows each profile name as `profile@example.com` under `TRAYSCALE_PRIVATE=1`.
+- `tray-account-private` shows each profile name as `profile-1@example.com`, `profile-2@example.com`, ... (sorted by profile ID) under `TRAYSCALE_PRIVATE=1`.
 
 ## How to get to it (user POV)
 
@@ -22,7 +22,7 @@ Preconditions:
 - Do not choose a profile in a routine proof. That switches the live account.
 
 - **Attempt.** After `launch` and `doctor`, run `control-trayscale find --name "Switch account" --exact`. On the isolated bus this fails, including after `launch --tray`. Record `verified-unreachable` with the preconditions above: a StatusNotifierWatcher, at least two login profiles, and a way to read the tray menu other than the window AT-SPI tree.
-- **Proof.** A reachable run's tree contains `Switch account` and one radio item per profile. Under `TRAYSCALE_PRIVATE=1` those items are named `profile@example.com`. Opening Switch account also refreshes the profile list.
+- **Proof.** A reachable run's tree contains `Switch account` and one radio item per profile. Under `TRAYSCALE_PRIVATE=1`, because the submenu only appears with at least two profiles, those items are named `profile-1@example.com`, `profile-2@example.com`, ... (sorted by profile ID). Opening Switch account also refreshes the profile list.
 
 ## Gotchas
 
@@ -30,4 +30,4 @@ Preconditions:
 - A single login profile looks the same as a build with no account submenu. Check the profile count before calling the submenu missing.
 - The header profile combo is a different control. It is covered by `profile-private` in `main-window.md`.
 - During a switch the Connect or Disconnect, exit node, This machine, and Switch account items are disabled. They come back when tailscaled reports `Running`, or after 5 seconds if the switch stalls.
-- Toggling exit node from the tray posts a desktop notification titled `Exit node`. The body is `Enabled: <peer>` when the peer name is known, `Enabled` when it is not, or `Disabled` when turning it off.
+- Toggling exit node from the tray posts a desktop notification titled `Exit node`. The body is `Enabled: <peer>` when the peer name is known, `Enabled` when it is not, `No previous exit node was remembered, so Trayscale used the recommended exit node <peer>` (or `... a recommended exit node`) when `Previous exit node` fell back to a recommended node, or `Disabled` when turning it off.

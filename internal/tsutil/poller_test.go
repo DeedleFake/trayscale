@@ -185,6 +185,19 @@ func TestWatchStateSelfIdentityChange(t *testing.T) {
 	})
 }
 
+func TestIPNStatusSameIdentity(t *testing.T) {
+	a := &IPNStatus{self: testSelfNode(1, "self-a", 10).View()}
+	aSame := &IPNStatus{self: testSelfNode(1, "self-a", 10).View()}
+	b := &IPNStatus{self: testSelfNode(2, "self-b", 20).View()}
+	empty := &IPNStatus{}
+
+	require.True(t, a.SameIdentity(aSame))
+	require.False(t, a.SameIdentity(b))
+	require.True(t, a.SameIdentity(nil))
+	require.True(t, a.SameIdentity(empty))
+	require.True(t, empty.SameIdentity(b))
+}
+
 func testPeer(id tailcfg.StableNodeID, nodeID tailcfg.NodeID, online bool) tailcfg.NodeView {
 	return testPeerNode(id, nodeID, online).View()
 }

@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,12 +16,46 @@ import (
 	"tailscale.com/ipn"
 )
 
+type fileDigest [sha256.Size]byte
+
+func (d fileDigest) valid() bool {
+	return d != (fileDigest{})
+}
+
+func (d fileDigest) IsZero() bool {
+	return !d.valid()
+}
+
+func (d fileDigest) MarshalText() ([]byte, error) {
+	if !d.valid() {
+		return nil, nil
+	}
+	return []byte(hex.EncodeToString(d[:])), nil
+}
+
+func (d *fileDigest) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		*d = fileDigest{}
+		return nil
+	}
+	var out fileDigest
+	if len(text) != hex.EncodedLen(len(out)) {
+		return fmt.Errorf("invalid sha256 length %d", len(text))
+	}
+	if _, err := hex.Decode(out[:], text); err != nil {
+		return err
+	}
+	*d = out
+	return nil
+}
+
 // pendingDelete is a waiting file that was saved while another profile
 // was current. LocalAPI can only delete the current profile's files,
 // so it stays waiting until its profile is current again.
 type pendingDelete struct {
 	Profile ipn.ProfileID
 	File    apitype.WaitingFile
+	SHA256  fileDigest `json:",omitempty"`
 }
 
 // pendingDeletes is the list of files to delete once their profile is
@@ -32,9 +69,9 @@ type pendingDeletes struct {
 	saveFailed bool // a save failed and was logged, so a repeat isn't logged
 }
 
-// pendingDeletesPath returns where to keep the pending deletes, under
+// stateFilePath returns where to keep a Trayscale state file under
 // $XDG_STATE_HOME, or "" if neither it nor the home directory is known.
-func pendingDeletesPath() string {
+func stateFilePath(name string) string {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(dir) {
 		// The XDG spec says to ignore a relative path.
@@ -44,7 +81,13 @@ func pendingDeletesPath() string {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "trayscale", "pending-deletes.json")
+	return filepath.Join(dir, "trayscale", name)
+}
+
+// pendingDeletesPath returns where to keep the pending deletes, under
+// $XDG_STATE_HOME, or "" if neither it nor the home directory is known.
+func pendingDeletesPath() string {
+	return stateFilePath("pending-deletes.json")
 }
 
 // loadPendingDeletes reads the pending deletes kept at path. A missing
@@ -65,12 +108,18 @@ func loadPendingDeletes(path string) pendingDeletes {
 		slog.Error("read pending deletes", "path", path, "err", err)
 		p.list = nil
 	}
+	p.list = slices.DeleteFunc(p.list, func(d pendingDelete) bool {
+		return !d.SHA256.valid()
+	})
 	return p
 }
 
 // add remembers to delete profile's file once profile is current.
-func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile) {
-	d := pendingDelete{Profile: profile, File: file}
+func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile, digest fileDigest) {
+	if !digest.valid() {
+		return
+	}
+	d := pendingDelete{Profile: profile, File: file, SHA256: digest}
 	if slices.Contains(p.list, d) {
 		return
 	}
@@ -79,26 +128,23 @@ func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile) {
 }
 
 // take forgets every file to delete for profile and returns the ones
-// that are in waiting, profile's waiting files, with the same name and
-// size. Matching the size as well keeps a file sent again under that
-// name from being deleted unsaved. One that isn't waiting was taken
-// some other way.
-func (p *pendingDeletes) take(profile ipn.ProfileID, waiting []apitype.WaitingFile) []apitype.WaitingFile {
-	var files []apitype.WaitingFile
+// that are still in waiting with the same name and size.
+func (p *pendingDeletes) take(profile ipn.ProfileID, waiting []apitype.WaitingFile) []pendingDelete {
+	var items []pendingDelete
 	n := len(p.list)
 	p.list = slices.DeleteFunc(p.list, func(d pendingDelete) bool {
 		if d.Profile != profile {
 			return false
 		}
-		if slices.Contains(waiting, d.File) {
-			files = append(files, d.File)
+		if d.SHA256.valid() && slices.Contains(waiting, d.File) {
+			items = append(items, d)
 		}
 		return true
 	})
 	if len(p.list) != n {
 		p.save()
 	}
-	return files
+	return items
 }
 
 // prune forgets the files to delete for profiles that aren't in

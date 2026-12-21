@@ -126,11 +126,11 @@ flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
 flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
 flag SaveDefersDelete "$(all \
-  "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file\) \}\)')" \
-  "$(anchor internal/ui/io.go 'func \(a \*App\) saveFile\('"$FUNC_BODY"'err = a\.deleteSaved\(ctx, profile, file\)')")"
+  "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, digest\) \}\)')" \
+  "$(anchor internal/ui/io.go 'func \(a \*App\) saveFile\('"$FUNC_BODY"'err = a\.deleteSaved\(ctx, profile, file, sum\)')")"
 flag RetriesPending "$(all \
   "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
-  "$(anchor internal/ui/io.go 'func \(a \*App\) retryPendingDeletes\('"$FUNC_BODY"'for _, file := range a\.pending\.take\(status\.Profile, status\.Files\) \{'"$FUNC_BODY"'a\.deleteSaved\(ctx, status\.Profile, file\)')")"
+  "$(anchor internal/ui/io.go 'func \(a \*App\) retryPendingDeletes\('"$FUNC_BODY"'for _, item := range a\.pending\.take\(status\.Profile, status\.Files\) \{'"$FUNC_BODY"'a\.deleteSaved\(ctx, status\.Profile, file, item\.SHA256\)')")"
 flag RefreshRepeats "$(anchor $FILES 'case filesRefresh:(?:\s*\/\/[^\n]*)*\s*again = again \|\| wait == 0')"
 flag RefreshBuffered "$(all \
   "$(anchor $FILES 'f\.refresh = make\(chan struct\{\}, 1\)')" \
@@ -170,7 +170,7 @@ flag HoldReenables "$(all \
 flag HoldFallback "$(anchor $APP 'if start \{\s*a\.setSwitching\(true\)\s*gutil\.TimeoutAdd\(switchTimeout, ')"
 IO=internal/ui/io.go
 flag SaveOffMain "$(anchor $SELF 'go func\(\) \{\s*err := a\.saveFile\(context\.TODO\(\), profile, file, f\)')"
-flag AutoSaveOffMain "$(anchor $IO 'go func\(name, dest string\) \{(?:(?!\n\t\}\)\n).)*?err := a\.saveFile\(context\.Background\(\), profile, waiting\[name\], f\)')"
+flag AutoSaveOffMain "$(anchor $IO 'go func\(name, dest string, attempt autoSaveAttempt\) \{(?:(?!\n\t\}\)\n).)*?err := a\.saveFile\(context\.Background\(\), profile, waiting\[name\], f\)')"
 flag SyncShowsEmptyWaiting "$(anchor $APP 'func \(a \*App\) syncWindow\(\) \{'"$FUNC_BODY"'if a\.waiting != nil \{\s*a\.win\.Update\(a\.waiting\)\s*\} else \{\s*a\.win\.Update\(&tsutil\.FileStatus')"
 
 # Companion ProfilesFilesAux.tla code facts (backoff, switchHold, ProfileDropDown)
@@ -190,8 +190,11 @@ aux_flag UpdatingGuardActive "$(all \
   "$(anchor $WIN 'if win\.updatingProfiles \{\s*return')" \
   "$(anchor $WIN 'win\.updatingProfiles = true\s*defer func\(\) \{ win\.updatingProfiles = false \}\(\)')")"
 aux_flag SkipsCurrentProfile "$(anchor $WIN 'if profile\.ID == win\.activeProfileID \{\s*return')"
-aux_flag LookupByProfileID "$(anchor $WIN 'return p\.ID == ')"
-aux_flag PrivateMatchesMaskedName "$(anchor $WIN 'profileIndex, ok := listmodels\.Index[^\n]*\n\s*return obj\.GetString\(\) == (?:name|masked|displayName)')"
+aux_flag LookupByProfileID "$(all \
+  "$(anchor $WIN 'win\.profileModel = gobj\.NewList\(compareProfileEntry\)')" \
+  "$(anchor $WIN 'profile := gobj\.Item\[profileEntry\]\(sel\)')" \
+  "$(anchor $WIN 'if entry\.ID == status\.Profile\.ID \{\s*win\.ProfileDropDown\.SetSelected\(idx\)')")"
+aux_flag PrivateMatchesMaskedName "$(anchor $WIN 'if entry\.ID == status\.Profile\.ID \{\s*win\.ProfileDropDown\.SetSelected\(idx\)')"
 
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
@@ -282,10 +285,7 @@ run_aux() {
 AUX_BACKOFF_PROPS=(BackoffStops NoFetchWithoutCause NoTaildropWaits)
 AUX_HOLD_PROPS=(HoldOnlySwitching StartOncePerHold StaleTimerIgnored ActiveMatchesHold)
 AUX_DROPDOWN_PROPS=(ListNeverSwitches PickNeverSwitchesToCurrent EachProfileListed CurrentProfileSelected)
-AUX_DROPDOWN_FINDINGS=(
-  "EachProfileListed:LookupByProfileID=TRUE"
-  "CurrentProfileSelected:PrivateMatchesMaskedName=TRUE"
-)
+AUX_DROPDOWN_FINDINGS=()
 
 if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); AUX_DROPDOWN_FINDINGS=(); fi
 is_known() { local x; for x in "${KNOWN_FINDINGS[@]}"; do [[ ${x%%:*} == "$1@$2" ]] && return 0; done; return 1; }

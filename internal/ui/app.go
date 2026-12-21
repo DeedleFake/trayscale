@@ -55,11 +55,10 @@ type App struct {
 
 	spinnum        int
 	operatorCheck  bool
-	waiting        *tsutil.FileStatus
-	pending        pendingDeletes
-	autoSaving     sync.Map // waiting-file name -> struct{} while save is in flight
-	autoSaveFailed sync.Map // waiting-file name -> struct{} after a failed auto-save attempt
-	autoSaveDirBad string   // destination dir last logged as unusable; avoids log spam
+	waiting       *tsutil.FileStatus
+	pending       pendingDeletes
+	lastExitNodes *lastExitNodes
+	autoSave      autoSaveState
 }
 
 func (a *App) clip(text string) {
@@ -68,6 +67,33 @@ func (a *App) clip(text string) {
 	clipboard := display.GetClipboard()
 	defer clipboard.Unref()
 	clipboard.SetText(text)
+}
+
+// enabledExitNode returns the exit node now in use, or the zero
+// NodeView if it can't be found. s is a status read before the exit
+// node was enabled, or nil to read the latest one.
+func (a *App) enabledExitNode(ctx context.Context, s *tsutil.IPNStatus) tailcfg.NodeView {
+	prefs, err := tsutil.Prefs(ctx)
+	if err != nil {
+		return tailcfg.NodeView{}
+	}
+	if s == nil {
+		s, err = a.getIPN(ctx)
+		if err != nil {
+			return tailcfg.NodeView{}
+		}
+	}
+	return s.Peers[prefs.ExitNodeID]
+}
+
+// previousExitNodeFallbackNotice says that turning exit node use on
+// with Previous used a recommended exit node, because Tailscale had no
+// previous exit node remembered.
+func previousExitNodeFallbackNotice(node tailcfg.NodeView) string {
+	if node.Valid() {
+		return locale.Get("No previous exit node was remembered, so Trayscale used the recommended exit node %v", peerName(node))
+	}
+	return locale.Get("No previous exit node was remembered, so Trayscale used a recommended exit node")
 }
 
 func (a *App) notify(title, body string) {
@@ -171,6 +197,9 @@ func (a *App) update(status tsutil.Status) {
 				}
 			}
 		}
+		if !a.online {
+			return
+		}
 		a.waiting = status
 		a.retryPendingDeletes(status)
 		a.maybeAutoSaveFiles()
@@ -180,9 +209,21 @@ func (a *App) update(status tsutil.Status) {
 		}
 
 	case *tsutil.ProfileStatus:
+		prevProfile := a.activeProfile
 		a.profileStatus = status
 		a.activeProfile = status.Profile.ID
+		a.lastExitNodes.setActive(status.Profile.ID)
 		a.pending.prune(status.Profiles)
+		a.lastExitNodes.prune(status.Profiles)
+		if a.online && a.ipn != nil && a.ipn.Prefs.Valid() {
+			a.lastExitNodes.record(status.Profile.ID, a.ipn.Prefs.ExitNodeID())
+		}
+		if prevProfile != "" && prevProfile != status.Profile.ID && a.waiting != nil && a.waiting.Profile != status.Profile.ID {
+			a.waiting = nil
+			if a.win != nil && !a.hold.active() {
+				a.win.Update(&tsutil.FileStatus{})
+			}
+		}
 		if a.tray != nil {
 			a.tray.SetProfiles(status)
 			a.tray.SetActiveProfile(status.Profile.ID)
@@ -260,8 +301,10 @@ func (a *App) withAction(name string, f func(*gio.SimpleAction)) {
 // showIPN shows status everywhere, notifying if that connects or
 // disconnects.
 func (a *App) showIPN(status *tsutil.IPNStatus) {
+	prev := a.ipn
 	a.ipn = status
 	online := status.Online()
+	identityChanged := !status.SameIdentity(prev)
 	if a.online != online {
 		a.online = online
 
@@ -281,16 +324,22 @@ func (a *App) showIPN(status *tsutil.IPNStatus) {
 		}
 	}
 
-	if !online {
-		// Neither applies once Tailscale reconnects.
+	if !online || identityChanged {
+		// Neither applies once Tailscale reconnects or switches profiles.
 		a.waiting = nil
 		a.engine = nil
+	}
+	if online && status.Prefs.Valid() {
+		a.lastExitNodes.record(a.activeProfile, status.Prefs.ExitNodeID())
 	}
 
 	a.tray.Update(status)
 
 	if a.win != nil {
 		a.win.Update(status)
+		if online && identityChanged {
+			a.win.Update(&tsutil.FileStatus{})
+		}
 	}
 }
 
@@ -540,12 +589,16 @@ func (a *App) onAppActivate(ctx context.Context) {
 		defer cancel()
 
 		s := gutil.Ptr[glib.Variant](state).GetBoolean()
-		err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection())
+		recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, s, a.exitNodeSelection(), a.lastExitNodes.current(a.ipn))
 		if err != nil {
 			slog.Error("failed to set exit node state", "state", s, "err", err)
 			if a.win != nil {
 				a.win.Toast(locale.Get("Failed to toggle exit node"))
 			}
+			return
+		}
+		if recommendedForPrevious && a.win != nil {
+			a.win.Toast(previousExitNodeFallbackNotice(a.enabledExitNode(ctx, nil)))
 		}
 	})
 	useExitNodeAction.SetEnabled(false)
@@ -584,6 +637,7 @@ func (a *App) onAppActivate(ctx context.Context) {
 	a.addAction(gio.NewSimpleAction("login", nil), func(*glib.Variant) { a.login(ctx) })
 
 	a.win = NewMainWindow(a)
+	a.win.WorkSpinner.SetVisible(a.spinnum > 0)
 	gutil.Connect(a.win.MainWindow, a.win.MainWindow.ConnectCloseRequest, func(gtk.Window) bool {
 		win := a.win
 		a.win = nil
@@ -679,13 +733,10 @@ func (a *App) initTray(ctx context.Context) {
 					return
 				}
 				toggle := !s.ExitNodeActive()
-				err = tsutil.SetUseExitNode(ctx, toggle, sel)
+				recommendedForPrevious, err := tsutil.SetUseExitNode(ctx, toggle, sel, a.lastExitNodes.current(s))
 				var node tailcfg.NodeView
 				if err == nil && toggle {
-					prefs, err := tsutil.Prefs(ctx)
-					if err == nil {
-						node = s.Peers[prefs.ExitNodeID]
-					}
+					node = a.enabledExitNode(ctx, s)
 				}
 				gutil.IdleAdd(func() {
 					if err != nil {
@@ -698,6 +749,9 @@ func (a *App) initTray(ctx context.Context) {
 						msg := locale.Get("Enabled")
 						if node.Valid() {
 							msg = locale.Get("Enabled: %v", peerName(node))
+						}
+						if recommendedForPrevious {
+							msg = previousExitNodeFallbackNotice(node)
 						}
 						a.notify(locale.Get("Exit node"), msg)
 						return
@@ -815,6 +869,7 @@ func (a *App) Run(ctx context.Context) {
 
 	a.initSettings(ctx)
 	a.pending = loadPendingDeletes(pendingDeletesPath())
+	a.lastExitNodes = loadLastExitNodes(lastExitNodesPath())
 
 	update := func(s tsutil.Status) { gutil.IdleAdd(func() { a.update(s) }) }
 	a.bus = &tsutil.Bus{

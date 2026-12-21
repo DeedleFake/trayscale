@@ -297,7 +297,7 @@ DropUserPicks ==
        /\ row # dSelectedRow
        /\ ops' = ops + 1
        /\ dSelectedRow' = row
-       /\ LET pickedID == IF dCfg = "DUP_A2" THEN "A1"
+       /\ LET pickedID == IF dCfg = "DUP_A2" THEN (IF LookupByProfileID /\ row = 2 THEN "A2" ELSE "A1")
                           ELSE IF row = 1 THEN "A" ELSE "B"
               callsSwitch == IF SkipsCurrentProfile THEN (pickedID # dActiveID) ELSE TRUE
               wrongSwitch == (callsSwitch /\ pickedID = dActiveID)

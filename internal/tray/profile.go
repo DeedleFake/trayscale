@@ -4,14 +4,12 @@ import (
 	"strings"
 
 	"deedles.dev/trayscale/internal/metadata"
+	"deedles.dev/trayscale/internal/tsutil"
 	"tailscale.com/ipn"
 )
 
-func profileName(profile ipn.LoginProfile) string {
-	if metadata.Private {
-		return "profile@example.com"
-	}
-	return profile.Name
+func profileLabels(profiles []ipn.LoginProfile) map[ipn.ProfileID]string {
+	return tsutil.ProfileLabels(profiles, metadata.Private)
 }
 
 // escapeMnemonics escapes underscores in s so that dbusmenu doesn't treat them as mnemonic markers.

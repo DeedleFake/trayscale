@@ -73,11 +73,131 @@ type MainWindow struct {
 	engine        *tsutil.EngineStatus
 	sidebarHold   int
 
-	profiles         []ipn.LoginProfile
-	profileModel     *gtk.StringList
-	profileSortModel *gtk.SortListModel
+	profileModel     *gobj.List[profileEntry]
 	updatingProfiles bool
 	activeProfileID  ipn.ProfileID
+}
+
+type profileEntry struct {
+	ID    ipn.ProfileID
+	Name  string
+	Label string
+}
+
+func compareProfileEntry(a, b profileEntry) int {
+	return cmp.Or(cmp.Compare(a.Label, b.Label), cmp.Compare(a.ID, b.ID))
+}
+
+func profileEntries(profiles []ipn.LoginProfile, private bool) []profileEntry {
+	labels := tsutil.ProfileLabels(profiles, private)
+	entries := make([]profileEntry, len(profiles))
+	for i, p := range profiles {
+		entries[i] = profileEntry{
+			ID:    p.ID,
+			Name:  p.Name,
+			Label: labels[p.ID],
+		}
+	}
+	return entries
+}
+
+func setupProfileDropDown(dd *gtk.DropDown) {
+	buttonFactory := gtk.NewSignalListItemFactory()
+	defer buttonFactory.Unref()
+	gutil.Connect(buttonFactory, buttonFactory.ConnectSetup, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		item := gtk.ListItemNewFromInternalPtr(itemPtr)
+		label := gtk.NewLabel("")
+		label.SetXalign(0)
+		item.SetChild(&label.Widget)
+		label.Unref()
+	})
+	gutil.Connect(buttonFactory, buttonFactory.ConnectBind, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		item := gtk.ListItemNewFromInternalPtr(itemPtr)
+		obj := item.GetItem()
+		if obj == nil {
+			return
+		}
+		defer obj.Unref()
+		child := item.GetChild()
+		if child == nil {
+			return
+		}
+		defer child.Unref()
+		gutil.MustCast[gtk.Label](child, gtk.LabelGLibType()).SetText(gobj.Item[profileEntry](obj).Label)
+	})
+	dd.SetFactory(&buttonFactory.ListItemFactory)
+
+	bound := make(map[uintptr]*gtk.ListItem)
+	updateSelected := func(item *gtk.ListItem) {
+		child := item.GetChild()
+		if child == nil {
+			return
+		}
+		defer child.Unref()
+		icon := child.GetLastChild()
+		if icon == nil {
+			return
+		}
+		defer icon.Unref()
+		obj := item.GetItem()
+		if obj != nil {
+			defer obj.Unref()
+		}
+		sel := dd.GetSelectedItem()
+		if sel != nil {
+			defer sel.Unref()
+		}
+		if obj != nil && sel != nil && obj.GoPointer() == sel.GoPointer() {
+			icon.SetOpacity(1)
+		} else {
+			icon.SetOpacity(0)
+		}
+	}
+	gutil.ConnectNotify(dd, "selected-item", func() {
+		for _, item := range bound {
+			updateSelected(item)
+		}
+	})
+
+	listFactory := gtk.NewSignalListItemFactory()
+	defer listFactory.Unref()
+	gutil.Connect(listFactory, listFactory.ConnectSetup, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		item := gtk.ListItemNewFromInternalPtr(itemPtr)
+		box := gtk.NewBox(gtk.OrientationHorizontalValue, 0)
+		label := gtk.NewLabel("")
+		label.SetXalign(0)
+		icon := gtk.NewImageFromIconName("object-select-symbolic")
+		icon.SetOpacity(0)
+		box.Append(&label.Widget)
+		label.Unref()
+		box.Append(&icon.Widget)
+		icon.Unref()
+		item.SetChild(&box.Widget)
+		box.Unref()
+	})
+	gutil.Connect(listFactory, listFactory.ConnectBind, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		item := gtk.ListItemNewFromInternalPtr(itemPtr)
+		bound[itemPtr] = item
+		obj := item.GetItem()
+		if obj == nil {
+			return
+		}
+		defer obj.Unref()
+		child := item.GetChild()
+		if child == nil {
+			return
+		}
+		defer child.Unref()
+		if label := child.GetFirstChild(); label != nil {
+			gutil.MustCast[gtk.Label](label, gtk.LabelGLibType()).SetText(gobj.Item[profileEntry](obj).Label)
+			label.Unref()
+		}
+		updateSelected(item)
+	})
+	gutil.Connect(listFactory, listFactory.ConnectUnbind, func(_ gtk.SignalListItemFactory, itemPtr uintptr) {
+		delete(bound, itemPtr)
+	})
+	dd.SetListFactory(&listFactory.ListItemFactory)
 }
 
 func NewMainWindow(app *App) *MainWindow {
@@ -108,11 +228,9 @@ func NewMainWindow(app *App) *MainWindow {
 		win.PageMenuButton.SetSensitive(actions != nil)
 	})
 
-	win.profileModel = gtk.NewStringList(nil)
-	// gtk_sort_list_model_new takes ownership of the model and sorter.
-	win.profileModel.Ref()
-	win.profileSortModel = gtk.NewSortListModel(win.profileModel, &newStringSorter().Sorter)
-	win.ProfileDropDown.SetModel(win.profileSortModel)
+	win.profileModel = gobj.NewList(compareProfileEntry)
+	win.ProfileDropDown.SetModel(win.profileModel.Model())
+	setupProfileDropDown(win.ProfileDropDown)
 
 	gutil.Connect(win.StatusSwitch, win.StatusSwitch.ConnectStateSet, func(_ gtk.Switch, s bool) bool {
 		if s == win.StatusSwitch.GetState() {
@@ -132,22 +250,7 @@ func NewMainWindow(app *App) *MainWindow {
 			return
 		}
 		defer sel.Unref()
-		obj, ok := gutil.Cast[gtk.StringObject](sel, gtk.StringObjectGLibType())
-		if !ok {
-			return
-		}
-
-		item := obj.GetString()
-		index := slices.IndexFunc(win.profiles, func(p ipn.LoginProfile) bool {
-			// TODO: Find a reasonable way to do this by profile ID instead.
-			return p.Name == item
-		})
-		if index < 0 {
-			slog.Error("selected unknown profile", "name", item)
-			return
-		}
-		profile := win.profiles[index]
-
+		profile := gobj.Item[profileEntry](sel)
 		if profile.ID == win.activeProfileID {
 			return
 		}
@@ -300,8 +403,10 @@ func (win *MainWindow) Dispose() {
 	clear(win.stackPages)
 	win.stackOrder = nil
 	clear(win.stackSections)
-	win.profileModel.Unref()
-	win.profileSortModel.Unref()
+	if win.profileModel != nil {
+		win.profileModel.Unref()
+		win.profileModel = nil
+	}
 }
 
 func (win *MainWindow) Update(status tsutil.Status) {
@@ -697,26 +802,17 @@ func (win *MainWindow) updateProfiles(status *tsutil.ProfileStatus) {
 	win.updatingProfiles = true
 	defer func() { win.updatingProfiles = false }()
 
-	win.profiles = status.Profiles
 	win.activeProfileID = status.Profile.ID
 
-	listmodels.UpdateStrings(win.profileModel, func(yield func(string) bool) {
-		for _, profile := range status.Profiles {
-			name := profile.Name
-			if metadata.Private {
-				name = "profile@example.com"
-			}
-			if !yield(name) {
-				return
-			}
-		}
-	})
+	win.profileModel.Set(profileEntries(status.Profiles, metadata.Private))
 
-	profileIndex, ok := listmodels.Index[gtk.StringObject](win.profileSortModel, gtk.StringObjectGLibType(), func(obj *gtk.StringObject) bool {
-		return obj.GetString() == status.Profile.Name
-	})
-	if ok {
-		win.ProfileDropDown.SetSelected(profileIndex)
+	var idx uint32
+	for entry := range win.profileModel.All() {
+		if entry.ID == status.Profile.ID {
+			win.ProfileDropDown.SetSelected(idx)
+			break
+		}
+		idx++
 	}
 }
 

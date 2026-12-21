@@ -90,7 +90,7 @@ Click ==
            follows == SettingReadBack /\ IF entry = "menu" THEN MenuUsesSetting ELSE TrayUsesSetting
        IN \E sel \in IF follows THEN {setting} ELSE {"previous", "recommended"} :
             req' = [use |-> on, want |-> setting,
-                    pc |-> IF ~on THEN "oRead"
+                    pc |-> IF ~on THEN (IF OffPinsAutoNode THEN "oPin" ELSE "oOff")
                            ELSE IF sel = "recommended" /\ RecommendedUsesAuto THEN "rAuto"
                            ELSE "pEnable",
                     id |-> "", prev |-> lastUsed, failed |-> FALSE]
@@ -105,15 +105,15 @@ ChangeSetting ==
   /\ budget' = [budget EXCEPT !.setting = @ - 1]
   /\ UNCHANGED <<auto, eid, prior, sugg, lastUsed, req, clicks, otherSince>>
 
-\* A peer or Mullvad page's switch turned on: ExitNode(n) (tc:64-94) with
-\* AutoExitNodeSet, so the prior stays. adjustEditPrefsLocked empties the
-\* pick while the daemon still holds the unresolved placeholder (ll:5668-5672).
+\* A peer or Mullvad page's switch turned on: ExitNode(n) (tc:64-95) without
+\* AutoExitNodeSet, so adjustEditPrefsLocked disables AutoExitNode after
+\* checking for UnresolvedExitNodeID (ll:5674-5679) and keeps n even while
+\* automatic selection is unresolved.
 PickOnPage ==
   /\ budget.other > 0
   /\ \E n \in Nodes :
-       IF eid = "U"
-         THEN eid' = "" /\ UNCHANGED lastUsed
-         ELSE eid' = n /\ lastUsed' = n
+       /\ eid' = n
+       /\ lastUsed' = n
   /\ auto' = FALSE
   /\ budget' = [budget EXCEPT !.other = @ - 1]
   /\ otherSince' = TRUE
@@ -121,10 +121,9 @@ PickOnPage ==
 
 \* A peer or Mullvad page's switch turned off (peer:175-203, mv:462-488), only
 \* shown on for the node in use, or Advertise exit node turned on (self:146-154).
-\* With the fact, the page calls DisableExitNode: pinAutoExitNode then
-\* SetUseExitNodeEnabled(false), composed into one step because the main
-\* thread runs the handler and auto is off between the two calls. Without it,
-\* the page calls ExitNode(""), and an empty ExitNodeID makes
+\* With the fact, the page calls DisableExitNode: atomic pinAutoExitNode
+\* (EditPrefs with AutoExitNodeSet only) then SetUseExitNodeEnabled(false).
+\* Without it, the page calls ExitNode(""), and an empty ExitNodeID makes
 \* adjustEditPrefsLocked zero the prior (ll:5662-5666) even when no exit node
 \* was in use.
 OffOnPage ==
@@ -136,6 +135,10 @@ OffOnPage ==
                [] page = "mullvad" -> MullvadPageOffKeepsPrior
                [] page = "self" -> AdvertiseKeepsPrior
           THEN IF eid = "" THEN UNCHANGED <<auto, eid, prior>>
+               ELSE IF OffPinsAutoNode /\ auto /\ eid = "U" THEN
+                    \* pinAutoExitNode clears auto and "U" without touching prior (ll:5668-5672),
+                    \* then SetUseExitNode(false) sees eid = "" and is a no-op.
+                    /\ eid' = "" /\ auto' = FALSE /\ UNCHANGED prior
                ELSE /\ prior' = IF auto /\ eid \in Nodes /\ OffPinsAutoNode THEN eid
                                 ELSE IF auto THEN "A" ELSE eid
                     /\ eid' = "" /\ auto' = FALSE
@@ -146,9 +149,6 @@ OffOnPage ==
 
 \* A netmap brings a new suggestion: suggestExitNodeLocked, then
 \* refreshExitNodeLocked under the same lock (ll:2232-2244).
-\* Without OffWhileWaiting, no suggestion lands between a toggle's decision
-\* not to pin and its disable, since that is the same turning off while
-\* Recommended has no node.
 NewSuggestion ==
   /\ budget.netmap > 0
   /\ OffWhileWaiting \/ ~(req.pc = "oOff" /\ auto)
@@ -179,7 +179,8 @@ EnableExitNode ==
         /\ Go(next)
         /\ UNCHANGED <<auto, eid, lastUsed>>
      ELSE IF prior = "" THEN                                    \* ll:5496-5501 error
-        /\ Go("fSuggest")                                       \* tc:143-148
+        /\ IF req.prev \in Nodes THEN GoId("fPin", req.prev)
+           ELSE Go("fSuggest")                                  \* tc:149-159
         /\ UNCHANGED <<auto, eid, lastUsed>>
      ELSE IF prior = "A" THEN                                   \* ll:5504-5511
         /\ auto' = TRUE
@@ -201,25 +202,26 @@ FallbackSuggest ==
      ELSE GoId("fPin", "")
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* ExitNode(id) (tc:64-94). An empty ID clears the exit node, and
-\* adjustEditPrefsLocked zeroes the prior with it (ll:5662-5666).
+\* ExitNode(id) (tc:64-95). Non-empty ID omits AutoExitNodeSet so it is not
+\* cleared while eid = "U"; an empty ID sets AutoExitNodeSet and zeroes prior (ll:5662-5666).
 FallbackPin ==
   /\ req.pc = "fPin"
-  /\ eid' = (IF eid = "U" THEN "" ELSE req.id) /\ auto' = FALSE \* ll:5668-5672
+  /\ eid' = req.id /\ auto' = FALSE
   /\ prior' = IF req.id = "" THEN "" ELSE prior
-  /\ lastUsed' = Used(IF eid = "U" THEN "" ELSE req.id)
+  /\ lastUsed' = Used(req.id)
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* keepPreviousExitNode reads prefs (tc:236-239).
+\* keepPreviousExitNode reads prefs (tc:236-248).
 KeepReadPrefs ==
   /\ req.pc = "kRead"
-  /\ IF ~auto THEN Go("done")                                   \* tc:240-242
-     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")              \* tc:246
+  /\ IF ~auto THEN Go("done")
+     ELSE IF req.prev \in Nodes THEN GoId("kPin", req.prev)
+     ELSE IF eid \in {"", "U"} THEN Go("kSuggest")
      ELSE GoId("kPin", eid)
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* suggestExitNode inside keepPreviousExitNode (tc:247-252).
+\* suggestExitNode inside keepPreviousExitNode (tc:249-256).
 KeepSuggest ==
   /\ req.pc = "kSuggest"
   /\ IF sugg # "none" THEN GoId("kPin", sugg)
@@ -228,45 +230,35 @@ KeepSuggest ==
      ELSE Fail
   /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* The pin's EditPrefs (tc:255-260). adjustEditPrefsLocked empties it while
-\* the daemon still holds the placeholder (ll:5668-5672), and an empty
-\* ExitNodeID zeroes the prior (ll:5662-5666).
+\* The pin's EditPrefs (tc:261-265) omits AutoExitNodeSet, so adjustEditPrefsLocked
+\* disables AutoExitNode after checking for UnresolvedExitNodeID (ll:5674-5679).
 KeepPin ==
   /\ req.pc = "kPin"
-  /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN
-       /\ eid' = e2
-       /\ lastUsed' = Used(e2)
+  /\ eid' = req.id
+  /\ lastUsed' = Used(req.id)
   /\ prior' = IF req.id = "" THEN "" ELSE prior
   /\ auto' = FALSE
   /\ Go("done")
   /\ UNCHANGED <<sugg, setting, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) after a failed pin (tc:251).
+\* localClient.SetUseExitNode(false) after a failed pin (tc:255).
 KeepUndo ==
   /\ req.pc = "kUndo"
   /\ DisableInTailscale
   /\ Fail
   /\ UNCHANGED <<sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* Off: DisableExitNode (tc:157-162) -> pinAutoExitNode reads prefs (tc:169-181).
-OffReadPrefs ==
-  /\ req.pc = "oRead"
-  /\ IF OffPinsAutoNode /\ auto /\ eid \in Nodes
-       THEN GoId("oPin", eid)
-       ELSE Go("oOff")
-  /\ UNCHANGED <<auto, eid, prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
-
-\* pinAutoExitNode's EditPrefs (tc:183-191).
+\* pinAutoExitNode's atomic EditPrefs (AutoExitNodeSet only, tc:176-184).
+\* Resolved automatic selection stays pinned to eid; unresolved ("U") clears
+\* auto and eid without touching prior (ll:5668-5672).
 OffPin ==
   /\ req.pc = "oPin"
-  /\ LET e2 == IF eid = "U" THEN "" ELSE req.id IN              \* ll:5668-5672
-       /\ eid' = e2
-       /\ lastUsed' = Used(e2)
+  /\ IF auto /\ eid = "U" THEN eid' = "" ELSE UNCHANGED eid
   /\ auto' = FALSE
   /\ Go("oOff")
-  /\ UNCHANGED <<prior, sugg, setting, otherSince, budget, clicks>>
+  /\ UNCHANGED <<prior, sugg, setting, lastUsed, otherSince, budget, clicks>>
 
-\* localClient.SetUseExitNode(false) (tc:161).
+\* localClient.SetUseExitNode(false) (tc:164).
 OffDisable ==
   /\ req.pc = "oOff"
   /\ DisableInTailscale
@@ -276,7 +268,7 @@ OffDisable ==
 Toggle ==
     \/ UseAutoExitNode \/ EnableExitNode \/ FallbackSuggest \/ FallbackPin
     \/ KeepReadPrefs \/ KeepSuggest \/ KeepPin \/ KeepUndo
-    \/ OffReadPrefs \/ OffPin \/ OffDisable
+    \/ OffPin \/ OffDisable
 
 User == Click \/ ChangeSetting \/ PickOnPage \/ OffOnPage
 Network == NewSuggestion

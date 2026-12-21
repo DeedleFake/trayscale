@@ -30,7 +30,7 @@ Read every TLA+ result with the `/statechart` skill to turn a violation into its
 
 ## Read the result
 
-- For the TLA+ model: `PASS` lists properties holding in every reachable state; `KNOWN FINDING still present` marks `ReleaseNotesOnlyFromReleaseDesc` below (paired with passing control `ReleaseDescClearedOnEnd=TRUE`); `FAIL` points to the counterexample `.out` file in `.agents/skills/verify-ui-mirrors/out/`.
+- For the TLA+ model: `PASS` lists properties holding in every reachable state; `FAIL` points to the counterexample `.out` file in `.agents/skills/verify-ui-mirrors/out/`.
 - For the Go mirror tests: `ok` for both packages means every copy matched GTK after every step. A failure names the seed, the steps or `Set` calls so far, and the first copy that differs.
 
 ## What it checks
@@ -52,7 +52,7 @@ Each of these edits made the named check fail, and was then reverted:
 
 ## Findings
 
-1. **`ReleaseNotesOnlyFromReleaseDesc` (known finding, `UIMirrors.tla` `local`):** In `metadata.ReleaseNotes()` (`internal/metadata/metadata.go:58-65`), encountering the top-level `<component><description>` sets `description = true`, and its closing `</description>` does **not** reset `description = false` because `release == ""` skips `if release != "" && t.Name.Local == "description"`. When the first `<release>` later opens, `description` is already `true`, so any child element before the release's `<description>` (such as `<url type="details">` or `<issues>`, or a release lacking `<description>`) is written verbatim into the release-notes buffer. The control run with `ReleaseDescClearedOnEnd=TRUE` passes.
+None; all properties in `UIMirrors.tla` (`sidebar`, `list`, `local`) pass.
 
 ## Coverage
 

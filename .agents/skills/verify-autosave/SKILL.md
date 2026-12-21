@@ -53,19 +53,19 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-aut
 |---|---|---|
 | `OpenChecksProfile` | `Files.Open` checks `checkProfile` before and after `getWaitingFile`, and `saveFile` uses `a.files.Open` | `NoWrongSave` |
 | `DeleteChecksProfile` | `Files.Delete` checks `checkProfile` before `deleteWaitingFile` | `NoUncheckedWrongDelete` |
-| `SaveDefersDelete` | `deleteSaved` queues `a.pending.add(profile, file)` on `ErrProfileChanged` | `PendingRetried` |
+| `SaveDefersDelete` | `deleteSaved` queues `a.pending.add(profile, file, digest)` on `ErrProfileChanged` | `PendingRetried` |
 | `RetriesPending` | `App.update` `FileStatus` calls `a.retryPendingDeletes(status)` before `a.maybeAutoSaveFiles()` | `PendingRetried` |
 | `PrunesDeletedProfiles` | `App.update` `ProfileStatus` calls `a.pending.prune(status.Profiles)` | `PendingPrunedOnProfileDelete` |
-| `FailedKeyHasProfile` | `autoSaveFailed` keyed by `profileFile{profile, name}` | `FailureScopedToProfile`, `AutoSaveCompletes` |
-| `SavingKeyHasProfile` | `autoSaving` keyed by `profileFile{profile, name}` | `AutoSaveCompletes`, `PendingRetried` |
-| `FailedStoredOnFail` | `maybeAutoSaveFiles` stores into `autoSaveFailed` on non-`ErrProfileChanged` error | `FailedSaveNotRetried` |
-| `FailedPrunedWhenGone` | `maybeAutoSaveFiles` deletes vanished filenames for the active profile from `autoSaveFailed` | `AutoSaveCompletes` |
+| `FailedKeyHasProfile` | `autoSaveState.failed` is typed `map[profileFile]struct{}` | `FailureScopedToProfile`, `AutoSaveCompletes` |
+| `SavingKeyHasProfile` | `autoSaveState.inFlight` is typed `map[profileFile]struct{}` | `AutoSaveCompletes`, `PendingRetried` |
+| `FailedStoredOnFail` | `autoSaveState.finish` stores into `failed` on non-`ErrProfileChanged` error | `FailedSaveNotRetried` |
+| `FailedPrunedWhenGone` | `autoSaveState.pruneAndSkip` deletes vanished filenames for the active profile from `failed` | `AutoSaveCompletes` |
 | `DirCheckedBeforeSave` | `maybeAutoSaveFiles` calls `autosave.DirOK(dir)` before starting workers | `DirMissingSavesNothing` |
-| `DirBadDeduped` | `maybeAutoSaveFiles` logs once per bad `a.autoSaveDirBad` path | `DirBadLoggedOnce` |
-| `SettingsClearFailures` | `settings.go` clears `autoSaveFailed` and calls `maybeAutoSaveFiles()` on auto-save setting change | `AutoSaveCompletes` |
-| `FailureGuardsStaleGen` | `clearAutoSaveFailures` increments `a.autoSaveGen`, and failing workers whose `gen` no longer matches retry via `maybeAutoSaveFiles()` instead of storing into `autoSaveFailed` | `AutoSaveCompletes` |
+| `DirBadDeduped` | `maybeAutoSaveFiles` logs once per bad path via `autoSaveState.markDirBad` | `DirBadLoggedOnce` |
+| `SettingsClearFailures` | `settings.go` clears failures via `clearAutoSaveFailures` and calls `maybeAutoSaveFiles()` on auto-save setting change | `AutoSaveCompletes` |
+| `FailureGuardsStaleGen` | `autoSaveState.clearFailures` increments `gen`, and `finish` returns `retry=true` when `attempt.gen != gen` instead of recording a failure | `AutoSaveCompletes` |
 | `PrefsCancelRevertsAuto` | `settings.go` reverts `taildrop-auto-save` to `false` when folder chooser is cancelled | `PrefsNeverHalfConfigured` |
-| `PendingMatchBySizeOnly` | `FALSE` when `saveFile` records the SHA-256 digest of the saved stream, `pendingDeletes.take` requires a recorded digest, and `retryPendingDeletes` verifies `waitingFileMatches` before deleting | `PendingDeletesOnlySaved` |
+| `PendingMatchBySizeOnly` | `FALSE` when `saveFile` records the SHA-256 `fileDigest` of the saved stream, `pendingDeletes` enforces valid digests, and `retryPendingDeletes` verifies `waitingFileMatches` before deleting | `PendingDeletesOnlySaved` |
 
 ## Where the model comes from
 

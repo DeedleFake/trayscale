@@ -14,15 +14,13 @@ import (
 	"tailscale.com/tailcfg"
 )
 
-// lastExitNodes remembers the last concrete (non-automatic) exit node
-// observed in use for each Tailscale profile, persisted under
-// $XDG_STATE_HOME. It is safe for concurrent use by the GTK main thread
-// and the tray's D-Bus goroutines.
+// lastExitNodes persists the last concrete exit node observed in use
+// for each Tailscale profile under $XDG_STATE_HOME.
 type lastExitNodes struct {
 	mu         sync.Mutex
 	path       string
 	active     ipn.ProfileID
-	byProfile  map[ipn.ProfileID]tailcfg.StableNodeID
+	byProfile  map[ipn.ProfileID]tsutil.ConcreteExitNode
 	saveFailed bool
 }
 
@@ -33,7 +31,7 @@ func lastExitNodesPath() string {
 func loadLastExitNodes(path string) *lastExitNodes {
 	l := &lastExitNodes{
 		path:      path,
-		byProfile: make(map[ipn.ProfileID]tailcfg.StableNodeID),
+		byProfile: make(map[ipn.ProfileID]tsutil.ConcreteExitNode),
 	}
 	if path == "" {
 		return l
@@ -47,15 +45,19 @@ func loadLastExitNodes(path string) *lastExitNodes {
 	}
 	if err := json.Unmarshal(data, &l.byProfile); err != nil {
 		slog.Error("read last exit nodes", "path", path, "err", err)
-		l.byProfile = make(map[ipn.ProfileID]tailcfg.StableNodeID)
+		l.byProfile = make(map[ipn.ProfileID]tsutil.ConcreteExitNode)
 	}
 	if l.byProfile == nil {
-		l.byProfile = make(map[ipn.ProfileID]tailcfg.StableNodeID)
+		l.byProfile = make(map[ipn.ProfileID]tsutil.ConcreteExitNode)
+	}
+	for profile, node := range l.byProfile {
+		if profile == "" || !node.Valid() {
+			delete(l.byProfile, profile)
+		}
 	}
 	return l
 }
 
-// setActive updates the currently active profile ID.
 func (l *lastExitNodes) setActive(profile ipn.ProfileID) {
 	if l == nil {
 		return
@@ -65,50 +67,42 @@ func (l *lastExitNodes) setActive(profile ipn.ProfileID) {
 	l.active = profile
 }
 
-// record remembers id as the last concrete exit node for profile. Empty
-// IDs and automatic placeholders ("auto:*") are ignored.
 func (l *lastExitNodes) record(profile ipn.ProfileID, id tailcfg.StableNodeID) {
-	if l == nil || profile == "" || id == "" {
-		return
-	}
-	if _, ok := ipn.ParseAutoExitNodeString(id); ok {
+	node, ok := tsutil.ParseConcreteExitNode(id)
+	if l == nil || profile == "" || !ok {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byProfile == nil {
-		l.byProfile = make(map[ipn.ProfileID]tailcfg.StableNodeID)
+		l.byProfile = make(map[ipn.ProfileID]tsutil.ConcreteExitNode)
 	}
-	if l.byProfile[profile] == id {
+	if l.byProfile[profile] == node {
 		return
 	}
-	l.byProfile[profile] = id
+	l.byProfile[profile] = node
 	l.saveLocked()
 }
 
-// current returns the remembered concrete exit node for the active
-// profile. If s is non-nil, it only returns the ID when that peer is
-// still present as an exit node option in s.
-func (l *lastExitNodes) current(s *tsutil.IPNStatus) tailcfg.StableNodeID {
+func (l *lastExitNodes) current(s *tsutil.IPNStatus) tsutil.ConcreteExitNode {
 	if l == nil {
-		return ""
+		return tsutil.ConcreteExitNode{}
 	}
 	l.mu.Lock()
-	id := l.byProfile[l.active]
+	node := l.byProfile[l.active]
 	l.mu.Unlock()
-	if id == "" {
-		return ""
+	if !node.Valid() {
+		return tsutil.ConcreteExitNode{}
 	}
 	if s != nil {
-		peer, ok := s.Peers[id]
+		peer, ok := s.Peers[node.ID()]
 		if !ok || !peerIsExitNodeOption(peer) {
-			return ""
+			return tsutil.ConcreteExitNode{}
 		}
 	}
-	return id
+	return node
 }
 
-// prune forgets remembered exit nodes for profiles not in profiles.
 func (l *lastExitNodes) prune(profiles []ipn.LoginProfile) {
 	if l == nil {
 		return

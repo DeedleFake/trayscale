@@ -78,7 +78,7 @@ flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
 flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
 flag SaveDefersDelete "$(all \
-  "$(anchor $IO 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, sha256Hex\) \}\)')" \
+  "$(anchor $IO 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, digest\) \}\)')" \
   "$(anchor $IO 'func \(a \*App\) saveFile\('"$FUNC_BODY"'a\.deleteSaved\(ctx, profile, file, sum\)')")"
 flag RetriesPending "$(all \
   "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
@@ -86,28 +86,34 @@ flag RetriesPending "$(all \
 flag PrunesDeletedProfiles "$(all \
   "$(anchor $APP 'case \*tsutil\.ProfileStatus:(?:(?!\n\tcase ).)*?a\.pending\.prune\(status\.Profiles\)')" \
   "$(anchor $PEND 'func \(p \*pendingDeletes\) prune\(profiles \[\]ipn\.LoginProfile\) \{'"$FUNC_BODY"'slices\.DeleteFunc')")"
-# TRUE when autoSaveFailed / autoSaving use a composite profileFile key instead of bare string name.
+# TRUE when autoSaveState.failed / inFlight use a composite profileFile key instead of bare string name.
 flag FailedKeyHasProfile "$(all \
-  "$(anchor $IO 'key := profileFile\{profile: profile, name: name\}'"$FUNC_BODY"'a\.autoSaveFailed\.Store\(key,')" \
-  "$(anchor $IO 'if file, ok := key\.\(profileFile\); ok && file\.profile == profile \{\s*skip\[file\.name\] = true')")"
+  "$(anchor $IO 'failed\s+map\[profileFile\]struct\{\}')" \
+  "$(anchor $IO 'for key := range s\.failed \{\s*if key\.profile == profile \{\s*skip\[key\.name\] = true')")"
 flag SavingKeyHasProfile "$(all \
-  "$(anchor $IO 'key := profileFile\{profile: status\.Profile, name: file\.Name\}\s*if _, loaded := a\.autoSaving\.LoadOrStore\(key,')" \
-  "$(anchor $IO 'key := profileFile\{profile: profile, name: name\}\s*if _, loaded := a\.autoSaving\.LoadOrStore\(key,')" \
-  "$(anchor $IO 'a\.autoSaving\.Range\(func\(key, _ any\) bool \{\s*if file, ok := key\.\(profileFile\); ok && file\.profile == profile \{')")"
-flag FailedStoredOnFail "$(anchor $IO 'if err == nil \|\| errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*return\s*\}'"$FUNC_BODY"'a\.autoSaveFailed\.Store\(key,')"
-flag FailedPrunedWhenGone "$(anchor $IO 'a\.autoSaveFailed\.Range\(func\(key, _ any\) bool \{'"$FUNC_BODY"'if file\.profile == profile \{\s*if _, stillWaiting := waiting\[file\.name\]; !stillWaiting \{\s*a\.autoSaveFailed\.Delete\(key\)')"
+  "$(anchor $IO 'inFlight\s+map\[profileFile\]struct\{\}')" \
+  "$(anchor $IO 'a\.autoSave\.acquire\(profileFile\{profile: status\.Profile, name: file\.Name\}\)' )" \
+  "$(anchor $IO 'a\.autoSave\.start\(profileFile\{profile: profile, name: name\}\)' )" \
+  "$(anchor $IO 'for key := range s\.inFlight \{\s*if key\.profile == profile \{\s*skip\[key\.name\] = true')")"
+flag FailedStoredOnFail "$(anchor $IO 'if err == nil \|\| errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*return false\s*\}'"$FUNC_BODY"'s\.failed\[attempt\.key\] = struct\{\}\{\}')"
+flag FailedPrunedWhenGone "$(anchor $IO 'for key := range s\.failed \{\s*if key\.profile == profile \{\s*if _, stillWaiting := waiting\[key\.name\]; !stillWaiting \{\s*delete\(s\.failed, key\)')"
 flag DirCheckedBeforeSave "$(anchor $IO 'if err := autosave\.DirOK\(dir\); err != nil \{')"
-flag DirBadDeduped "$(anchor $IO 'if a\.autoSaveDirBad != dir \{\s*a\.autoSaveDirBad = dir\s*slog\.Error\("taildrop auto-save directory unavailable"')"
+flag DirBadDeduped "$(all \
+  "$(anchor $IO 'if a\.autoSave\.markDirBad\(dir\) \{\s*slog\.Error\("taildrop auto-save directory unavailable"')" \
+  "$(anchor $IO 'func \(s \*autoSaveState\) markDirBad\(dir string\) bool \{'"$FUNC_BODY"'if s\.dirBad == dir \{\s*return false\s*\}\s*s\.dirBad = dir')")"
 flag SettingsClearFailures "$(anchor $SET 'case "taildrop-auto-save", "taildrop-auto-save-dir":\s*gutil\.IdleAdd\(func\(\) \{(?:\s*\/\/[^\n]*)*\s*a\.clearAutoSaveFailures\(\)\s*a\.maybeAutoSaveFiles\(\)')"
 flag FailureGuardsStaleGen "$(all \
-  "$(anchor $IO 'func \(a \*App\) clearAutoSaveFailures\(\) \{\s*a\.autoSaveGen\+\+')" \
-  "$(anchor $IO 'if a\.autoSaveGen != gen \{\s*a\.maybeAutoSaveFiles\(\)\s*return')")"
+  "$(anchor $IO 'func \(a \*App\) clearAutoSaveFailures\(\) \{\s*a\.autoSave\.clearFailures\(\)')" \
+  "$(anchor $IO 'func \(s \*autoSaveState\) clearFailures\(\) \{'"$FUNC_BODY"'s\.gen\+\+')" \
+  "$(anchor $IO 'if attempt\.gen != s\.gen \{\s*return true')" \
+  "$(anchor $IO 'if a\.autoSave\.finish\(attempt, err\) \{\s*a\.maybeAutoSaveFiles\(\)')")"
 flag PrefsCancelRevertsAuto "$(anchor $SET 'selectFolder\(func\(\) \{\s*a\.settings\.SetBoolean\("taildrop-auto-save", false\)\s*\}\)')"
 # FALSE when saveFile hashes the saved stream, pendingDeletes.take requires a SHA-256
 # digest, and retryPendingDeletes verifies waitingFileMatches before deleting.
 PENDING_VERIFIES_HASH="$(all \
-  "$(anchor $IO 'io\.TeeReader\(r, h\)')" \
-  "$(anchor $PEND 'if d\.SHA256 != "" && slices\.Contains\(waiting, d\.File\)')" \
+  "$(anchor $IO 'io\.TeeReader\(src, h\)')" \
+  "$(anchor $IO 'sum, copyErr := copyWithDigest\(w, r, size\)')" \
+  "$(anchor $PEND 'if d\.SHA256\.valid\(\) && slices\.Contains\(waiting, d\.File\)')" \
   "$(anchor $IO 'ok, err := a\.waitingFileMatches\(ctx, status\.Profile, file\.Name, item\.SHA256\)')" \
   "$(anchor $IO 'if !ok \{'"$FUNC_BODY"'retryAutoSave = true\s*return')")"
 if [[ $PENDING_VERIFIES_HASH == TRUE ]]; then

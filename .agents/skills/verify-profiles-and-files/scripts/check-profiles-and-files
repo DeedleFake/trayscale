@@ -126,7 +126,7 @@ flag OpenChecksProfile "$(all "$CHECK_PROFILE" \
 flag DeleteChecksProfile "$(all "$CHECK_PROFILE" \
   "$(anchor $FILES 'func \(f \*Files\) Delete\(ctx context\.Context, profile ipn\.ProfileID, name string\) error \{\s*defer f\.Refresh\(\)\s*if err := checkProfile\(ctx, profile\); err != nil \{\s*return err\s*\}\s*return deleteWaitingFile\(ctx, name\)')")"
 flag SaveDefersDelete "$(all \
-  "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, sha256Hex\) \}\)')" \
+  "$(anchor internal/ui/io.go 'func \(a \*App\) deleteSaved\('"$FUNC_BODY"'err := a\.files\.Delete\(ctx, profile, file\.Name\)\s*if errors\.Is\(err, tsutil\.ErrProfileChanged\) \{\s*gutil\.IdleAdd\(func\(\) \{ a\.pending\.add\(profile, file, digest\) \}\)')" \
   "$(anchor internal/ui/io.go 'func \(a \*App\) saveFile\('"$FUNC_BODY"'err = a\.deleteSaved\(ctx, profile, file, sum\)')")"
 flag RetriesPending "$(all \
   "$(anchor $APP 'case \*tsutil\.FileStatus:(?:(?!\n\tcase ).)*?a\.waiting = status\s*a\.retryPendingDeletes\(status\)\s*a\.maybeAutoSaveFiles\(\)')" \
@@ -170,7 +170,7 @@ flag HoldReenables "$(all \
 flag HoldFallback "$(anchor $APP 'if start \{\s*a\.setSwitching\(true\)\s*gutil\.TimeoutAdd\(switchTimeout, ')"
 IO=internal/ui/io.go
 flag SaveOffMain "$(anchor $SELF 'go func\(\) \{\s*err := a\.saveFile\(context\.TODO\(\), profile, file, f\)')"
-flag AutoSaveOffMain "$(anchor $IO 'go func\(name, dest string\) \{(?:(?!\n\t\}\)\n).)*?err := a\.saveFile\(context\.Background\(\), profile, waiting\[name\], f\)')"
+flag AutoSaveOffMain "$(anchor $IO 'go func\(name, dest string, attempt autoSaveAttempt\) \{(?:(?!\n\t\}\)\n).)*?err := a\.saveFile\(context\.Background\(\), profile, waiting\[name\], f\)')"
 flag SyncShowsEmptyWaiting "$(anchor $APP 'func \(a \*App\) syncWindow\(\) \{'"$FUNC_BODY"'if a\.waiting != nil \{\s*a\.win\.Update\(a\.waiting\)\s*\} else \{\s*a\.win\.Update\(&tsutil\.FileStatus')"
 
 # Companion ProfilesFilesAux.tla code facts (backoff, switchHold, ProfileDropDown)

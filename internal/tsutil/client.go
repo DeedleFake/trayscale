@@ -57,6 +57,36 @@ func Stop(ctx context.Context) error {
 	return cli.RunWithContext(ctx, []string{"down"})
 }
 
+// ConcreteExitNode is a validated non-empty, non-automatic exit node ID.
+type ConcreteExitNode struct {
+	id tailcfg.StableNodeID
+}
+
+// ParseConcreteExitNode returns a ConcreteExitNode for id if it names a
+// specific node rather than being empty or an automatic selector.
+func ParseConcreteExitNode(id tailcfg.StableNodeID) (ConcreteExitNode, bool) {
+	if id == "" {
+		return ConcreteExitNode{}, false
+	}
+	if _, auto := ipn.ParseAutoExitNodeString(id); auto {
+		return ConcreteExitNode{}, false
+	}
+	return ConcreteExitNode{id: id}, true
+}
+
+func (n ConcreteExitNode) ID() tailcfg.StableNodeID { return n.id }
+func (n ConcreteExitNode) Valid() bool              { return n.id != "" }
+
+func (n ConcreteExitNode) MarshalText() ([]byte, error) {
+	return []byte(n.id), nil
+}
+
+func (n *ConcreteExitNode) UnmarshalText(text []byte) error {
+	parsed, _ := ParseConcreteExitNode(tailcfg.StableNodeID(text))
+	*n = parsed
+	return nil
+}
+
 // ExitNode uses the specified peer as an exit node, or unsets
 // an existing exit node if peer is an empty string. Unsetting it this
 // way also makes Tailscale forget the previous exit node, so use
@@ -80,9 +110,6 @@ func ExitNode(ctx context.Context, peer tailcfg.StableNodeID) error {
 	prefs := ipn.Prefs{
 		ExitNodeID: peer,
 	}
-	// Omit AutoExitNodeSet so tailscaled's adjustEditPrefsLocked disables
-	// AutoExitNode after checking for UnresolvedExitNodeID, instead of
-	// clearing ExitNodeID while automatic selection is still unresolved.
 	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
 		Prefs:         prefs,
 		ExitNodeIDSet: true,
@@ -126,16 +153,11 @@ func (sel ExitNodeSelection) String() string {
 }
 
 // SetUseExitNode turns exit node use on or off. When turning it on,
-// sel determines which exit node is used. When sel is
-// [SelectPreviousExitNode] and prev is non-empty, prev is used as a
-// fallback if tailscaled forgot the last concrete node or remembered
-// automatic selection.
-//
-// recommendedForPrevious is true when exit node use was turned on with
-// [SelectPreviousExitNode] and Tailscale had remembered automatic
-// selection that hadn't picked a node, rather than a node, and no prev
-// was available, so a recommended exit node was pinned instead.
-func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection, prev tailcfg.StableNodeID) (recommendedForPrevious bool, err error) {
+// sel determines which exit node is used, with prev as the fallback
+// concrete node for [SelectPreviousExitNode]. recommendedForPrevious
+// reports whether [SelectPreviousExitNode] fell back to a recommended
+// node.
+func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection, prev ConcreteExitNode) (recommendedForPrevious bool, err error) {
 	if use && sel == SelectRecommendedExitNode {
 		err := useAutoExitNode(ctx)
 		if err == nil {
@@ -151,8 +173,8 @@ func SetUseExitNode(ctx context.Context, use bool, sel ExitNodeSelection, prev t
 
 	useErr := localClient.SetUseExitNode(ctx, true)
 	if useErr != nil {
-		if prev != "" {
-			if err := ExitNode(ctx, prev); err == nil {
+		if prev.Valid() {
+			if err := ExitNode(ctx, prev.ID()); err == nil {
 				return false, nil
 			}
 		}
@@ -176,14 +198,6 @@ func DisableExitNode(ctx context.Context) error {
 	return localClient.SetUseExitNode(ctx, false)
 }
 
-// pinAutoExitNode disables automatic exit node selection atomically
-// without setting ExitNodeID directly. When automatic selection has
-// resolved to a node, tailscaled leaves that node pinned so the
-// following SetUseExitNode(false) remembers it instead of "auto:any".
-// When automatic selection is still unresolved ("auto:any"), tailscaled
-// clears both AutoExitNode and ExitNodeID while leaving
-// InternalExitNodePrior intact, so SetUseExitNode(false) becomes a
-// no-op and preserves the previously used node.
 func pinAutoExitNode(ctx context.Context) error {
 	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
 		AutoExitNodeSet: true,
@@ -230,16 +244,7 @@ func useSuggestedExitNode(ctx context.Context) error {
 	return ExitNode(ctx, id)
 }
 
-// keepPreviousExitNode pins the exit node that the daemon just
-// restored. Turning exit node use off while automatic selection was on
-// (for example from another client) makes the daemon remember that, so
-// turning it back on would resume automatic selection instead of using
-// the previous node.
-//
-// recommendedForPrevious is true when the daemon restored automatic
-// selection that hadn't picked a node and prev was empty, so a
-// recommended exit node was pinned in its place.
-func keepPreviousExitNode(ctx context.Context, prev tailcfg.StableNodeID) (recommendedForPrevious bool, err error) {
+func keepPreviousExitNode(ctx context.Context, prev ConcreteExitNode) (recommendedForPrevious bool, err error) {
 	prefs, err := Prefs(ctx)
 	if err != nil {
 		return false, fmt.Errorf("get prefs: %w", err)
@@ -249,10 +254,9 @@ func keepPreviousExitNode(ctx context.Context, prev tailcfg.StableNodeID) (recom
 	}
 
 	id := prefs.ExitNodeID
-	if prev != "" {
-		id = prev
-	} else if id == "" || id == "auto:any" {
-		// The daemon uses this placeholder until it has picked a node.
+	if prev.Valid() {
+		id = prev.ID()
+	} else if id == "" || id == ipn.UnresolvedExitNodeID {
 		id, err = suggestExitNode(ctx)
 		if err != nil {
 			// Turn it back off rather than leave automatic selection on
@@ -262,15 +266,8 @@ func keepPreviousExitNode(ctx context.Context, prev tailcfg.StableNodeID) (recom
 		recommendedForPrevious = true
 	}
 
-	// Omit AutoExitNodeSet so tailscaled disables AutoExitNode after
-	// checking for UnresolvedExitNodeID, rather than clearing ExitNodeID.
-	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
-		ExitNodeID:    id,
-		ExitNodeIDSet: true,
-		ExitNodeIPSet: true,
-	})
-	if err != nil {
-		return false, fmt.Errorf("edit prefs: %w", err)
+	if err := ExitNode(ctx, id); err != nil {
+		return false, err
 	}
 	return recommendedForPrevious, nil
 }

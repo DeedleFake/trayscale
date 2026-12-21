@@ -55,13 +55,10 @@ type App struct {
 
 	spinnum        int
 	operatorCheck  bool
-	waiting        *tsutil.FileStatus
-	pending        pendingDeletes
-	lastExitNodes  *lastExitNodes
-	autoSaving     sync.Map // profileFile -> struct{} while save or pending delete is in flight
-	autoSaveFailed sync.Map // profileFile -> struct{} after a failed auto-save attempt
-	autoSaveGen    uint64   // incremented on clearAutoSaveFailures; main thread only
-	autoSaveDirBad string   // destination dir last logged as unusable; avoids log spam
+	waiting       *tsutil.FileStatus
+	pending       pendingDeletes
+	lastExitNodes *lastExitNodes
+	autoSave      autoSaveState
 }
 
 func (a *App) clip(text string) {
@@ -200,8 +197,6 @@ func (a *App) update(status tsutil.Status) {
 				}
 			}
 		}
-		// A list pushed just before Tailscale went offline can reach
-		// the main thread after the offline status cleared a.waiting.
 		if !a.online {
 			return
 		}

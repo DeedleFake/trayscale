@@ -17,16 +17,14 @@ func TestLastExitNodesRecordAndCurrent(t *testing.T) {
 	l := loadLastExitNodes("")
 	l.setActive("pA")
 
-	// Empty and automatic placeholders are ignored.
 	l.record("pA", "")
 	l.record("pA", "auto:any")
-	require.Equal(t, tailcfg.StableNodeID(""), l.current(nil))
+	require.False(t, l.current(nil).Valid())
 
 	l.record("pA", "node-a")
 	l.record("pB", "node-b")
-	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil))
+	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil).ID())
 
-	// Validated against IPNStatus peers when provided.
 	statusWithOption := &tsutil.IPNStatus{
 		Peers: map[tailcfg.StableNodeID]tailcfg.NodeView{
 			"node-a": (&tailcfg.Node{
@@ -35,17 +33,17 @@ func TestLastExitNodesRecordAndCurrent(t *testing.T) {
 			}).View(),
 		},
 	}
-	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(statusWithOption))
+	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(statusWithOption).ID())
 
 	statusWithoutOption := &tsutil.IPNStatus{
 		Peers: map[tailcfg.StableNodeID]tailcfg.NodeView{
 			"node-a": (&tailcfg.Node{StableID: "node-a"}).View(),
 		},
 	}
-	require.Equal(t, tailcfg.StableNodeID(""), l.current(statusWithoutOption))
+	require.False(t, l.current(statusWithoutOption).Valid())
 
 	l.setActive("pB")
-	require.Equal(t, tailcfg.StableNodeID("node-b"), l.current(nil))
+	require.Equal(t, tailcfg.StableNodeID("node-b"), l.current(nil).ID())
 }
 
 func TestLastExitNodesPersistAndPrune(t *testing.T) {
@@ -57,14 +55,14 @@ func TestLastExitNodesPersistAndPrune(t *testing.T) {
 
 	l = loadLastExitNodes(path)
 	l.setActive("pA")
-	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil))
+	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil).ID())
 
 	l.prune([]ipn.LoginProfile{{ID: "pB"}})
 	l = loadLastExitNodes(path)
 	l.setActive("pA")
-	require.Equal(t, tailcfg.StableNodeID(""), l.current(nil))
+	require.False(t, l.current(nil).Valid())
 	l.setActive("pB")
-	require.Equal(t, tailcfg.StableNodeID("node-b"), l.current(nil))
+	require.Equal(t, tailcfg.StableNodeID("node-b"), l.current(nil).ID())
 
 	entries, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
@@ -78,9 +76,17 @@ func TestLastExitNodesFallback(t *testing.T) {
 	require.NoError(t, os.WriteFile(corrupt, []byte("{"), 0o600))
 	l := loadLastExitNodes(corrupt)
 	l.setActive("pA")
-	require.Equal(t, tailcfg.StableNodeID(""), l.current(nil))
+	require.False(t, l.current(nil).Valid())
 	l.record("pA", "node-a")
 	l = loadLastExitNodes(corrupt)
 	l.setActive("pA")
-	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil))
+	require.Equal(t, tailcfg.StableNodeID("node-a"), l.current(nil).ID())
+
+	withAuto := filepath.Join(dir, "auto.json")
+	require.NoError(t, os.WriteFile(withAuto, []byte(`{"pA":"auto:any","pB":"node-b"}`), 0o600))
+	l = loadLastExitNodes(withAuto)
+	l.setActive("pA")
+	require.False(t, l.current(nil).Valid())
+	l.setActive("pB")
+	require.Equal(t, tailcfg.StableNodeID("node-b"), l.current(nil).ID())
 }

@@ -126,9 +126,6 @@ func TestOfflineIgnoresEngine(t *testing.T) {
 	require.Nil(t, a.win.engine, "reconnecting showed an engine status from while offline")
 }
 
-// TestProfileChangeClearsStaleWaitingFiles checks that a ProfileStatus
-// reporting a different active profile clears stale waiting files from
-// the previous profile.
 func TestProfileChangeClearsStaleWaitingFiles(t *testing.T) {
 	requireGTK(t)
 
@@ -156,4 +153,20 @@ func TestProfileChangeClearsStaleWaitingFiles(t *testing.T) {
 	})
 	require.Nil(t, a.waiting)
 	require.Empty(t, slices.Collect(self.fileModel.All()), "previous profile's waiting files stayed shown after ProfileStatus changed profile")
+}
+
+func TestOfflineIgnoresFiles(t *testing.T) {
+	requireGTK(t)
+
+	a := &App{app: newTestApp(t, "offline-files"), operatorCheck: true}
+	a.update(ipnStatus(ipn.Running, true))
+	a.win = NewMainWindow(a)
+	t.Cleanup(func() {
+		a.win.MainWindow.Destroy()
+		a.win.Dispose()
+	})
+	a.update(ipnStatus(ipn.Stopped, false))
+
+	a.update(&tsutil.FileStatus{Profile: "pA", Files: []apitype.WaitingFile{{Name: "a.txt", Size: 1}}})
+	require.Nil(t, a.waiting)
 }

@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,16 +16,46 @@ import (
 	"tailscale.com/ipn"
 )
 
+type fileDigest [sha256.Size]byte
+
+func (d fileDigest) valid() bool {
+	return d != (fileDigest{})
+}
+
+func (d fileDigest) IsZero() bool {
+	return !d.valid()
+}
+
+func (d fileDigest) MarshalText() ([]byte, error) {
+	if !d.valid() {
+		return nil, nil
+	}
+	return []byte(hex.EncodeToString(d[:])), nil
+}
+
+func (d *fileDigest) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		*d = fileDigest{}
+		return nil
+	}
+	var out fileDigest
+	if len(text) != hex.EncodedLen(len(out)) {
+		return fmt.Errorf("invalid sha256 length %d", len(text))
+	}
+	if _, err := hex.Decode(out[:], text); err != nil {
+		return err
+	}
+	*d = out
+	return nil
+}
+
 // pendingDelete is a waiting file that was saved while another profile
 // was current. LocalAPI can only delete the current profile's files,
-// so it stays waiting until its profile is current again. SHA256 is
-// the hex-encoded digest of the saved contents, verified before
-// deleting so a replacement file with the same name and size is never
-// deleted unsaved.
+// so it stays waiting until its profile is current again.
 type pendingDelete struct {
 	Profile ipn.ProfileID
 	File    apitype.WaitingFile
-	SHA256  string `json:",omitempty"`
+	SHA256  fileDigest `json:",omitempty"`
 }
 
 // pendingDeletes is the list of files to delete once their profile is
@@ -75,12 +108,18 @@ func loadPendingDeletes(path string) pendingDeletes {
 		slog.Error("read pending deletes", "path", path, "err", err)
 		p.list = nil
 	}
+	p.list = slices.DeleteFunc(p.list, func(d pendingDelete) bool {
+		return !d.SHA256.valid()
+	})
 	return p
 }
 
 // add remembers to delete profile's file once profile is current.
-func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile, sha256Hex string) {
-	d := pendingDelete{Profile: profile, File: file, SHA256: sha256Hex}
+func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile, digest fileDigest) {
+	if !digest.valid() {
+		return
+	}
+	d := pendingDelete{Profile: profile, File: file, SHA256: digest}
 	if slices.Contains(p.list, d) {
 		return
 	}
@@ -89,10 +128,7 @@ func (p *pendingDeletes) add(profile ipn.ProfileID, file apitype.WaitingFile, sh
 }
 
 // take forgets every file to delete for profile and returns the ones
-// that are in waiting, profile's waiting files, with the same name and
-// size and a recorded SHA-256 digest. Matching the size filters out
-// obvious replacements before the caller verifies the digest. One that
-// isn't waiting was taken some other way.
+// that are still in waiting with the same name and size.
 func (p *pendingDeletes) take(profile ipn.ProfileID, waiting []apitype.WaitingFile) []pendingDelete {
 	var items []pendingDelete
 	n := len(p.list)
@@ -100,7 +136,7 @@ func (p *pendingDeletes) take(profile ipn.ProfileID, waiting []apitype.WaitingFi
 		if d.Profile != profile {
 			return false
 		}
-		if d.SHA256 != "" && slices.Contains(waiting, d.File) {
+		if d.SHA256.valid() && slices.Contains(waiting, d.File) {
 			items = append(items, d)
 		}
 		return true

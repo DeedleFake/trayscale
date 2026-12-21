@@ -3,10 +3,10 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"codeberg.org/puregotk/puregotk/v4/gio"
@@ -19,6 +19,16 @@ import (
 	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
 )
+
+func copyWithDigest(dst io.Writer, src io.Reader, size int64) (fileDigest, error) {
+	h := sha256.New()
+	if _, err := io.CopyN(dst, io.TeeReader(src, h), size); err != nil {
+		return fileDigest{}, err
+	}
+	var sum fileDigest
+	h.Sum(sum[:0])
+	return sum, nil
+}
 
 func (a *App) pushFile(ctx context.Context, peerID tailcfg.StableNodeID, file *gio.FileBase) {
 	a.spin()
@@ -73,15 +83,13 @@ func (a *App) saveFile(ctx context.Context, profile ipn.ProfileID, file apitype.
 		return err
 	}
 
-	h := sha256.New()
 	w := giofs.NewWriter(ctx, &s.OutputStream)
-	_, copyErr := io.CopyN(w, io.TeeReader(r, h), size)
+	sum, copyErr := copyWithDigest(w, r, size)
 	closeErr := w.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
 		slog.Error("write file", "err", err)
 		return err
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
 
 	err = a.deleteSaved(ctx, profile, file, sum)
 	if errors.Is(err, tsutil.ErrProfileChanged) {
@@ -98,23 +106,16 @@ func (a *App) saveFile(ctx context.Context, profile ipn.ProfileID, file apitype.
 	return nil
 }
 
-// deleteSaved deletes profile's waiting file once it's been saved. If
-// profile isn't current, it fails with tsutil.ErrProfileChanged and
-// adds the file (with its saved SHA-256 digest) to a.pending, so that
-// retryPendingDeletes deletes it once profile is current again. It's
-// safe to call from any thread.
-func (a *App) deleteSaved(ctx context.Context, profile ipn.ProfileID, file apitype.WaitingFile, sha256Hex string) error {
+func (a *App) deleteSaved(ctx context.Context, profile ipn.ProfileID, file apitype.WaitingFile, digest fileDigest) error {
 	err := a.files.Delete(ctx, profile, file.Name)
 	if errors.Is(err, tsutil.ErrProfileChanged) {
-		gutil.IdleAdd(func() { a.pending.add(profile, file, sha256Hex) })
+		gutil.IdleAdd(func() { a.pending.add(profile, file, digest) })
 	}
 	return err
 }
 
-// waitingFileMatches reports whether profile's waiting file named name
-// currently has the SHA-256 digest wantSHA256.
-func (a *App) waitingFileMatches(ctx context.Context, profile ipn.ProfileID, name, wantSHA256 string) (bool, error) {
-	if wantSHA256 == "" {
+func (a *App) waitingFileMatches(ctx context.Context, profile ipn.ProfileID, name string, want fileDigest) (bool, error) {
+	if !want.valid() {
 		return false, nil
 	}
 	r, size, err := a.files.Open(ctx, profile, name)
@@ -123,24 +124,18 @@ func (a *App) waitingFileMatches(ctx context.Context, profile ipn.ProfileID, nam
 	}
 	defer r.Close()
 
-	h := sha256.New()
-	if _, err := io.CopyN(h, r, size); err != nil {
+	got, err := copyWithDigest(io.Discard, r, size)
+	if err != nil {
 		return false, err
 	}
-	return hex.EncodeToString(h.Sum(nil)) == wantSHA256, nil
+	return got == want, nil
 }
 
-// retryPendingDeletes deletes the files in a.pending that were saved
-// from status's profile while another one was current, if they're
-// still waiting with the same name, size, and SHA-256 digest. It runs
-// on the main thread and verifies and deletes in the background.
 func (a *App) retryPendingDeletes(status *tsutil.FileStatus) {
 	for _, item := range a.pending.take(status.Profile, status.Files) {
 		file := item.File
-		// Taken by profile and name, so that maybeAutoSaveFiles doesn't
-		// save it again without blocking other profiles.
-		key := profileFile{profile: status.Profile, name: file.Name}
-		if _, loaded := a.autoSaving.LoadOrStore(key, struct{}{}); loaded {
+		release, ok := a.autoSave.acquire(profileFile{profile: status.Profile, name: file.Name})
+		if !ok {
 			a.pending.add(status.Profile, file, item.SHA256)
 			continue
 		}
@@ -151,7 +146,7 @@ func (a *App) retryPendingDeletes(status *tsutil.FileStatus) {
 					gutil.IdleAdd(a.maybeAutoSaveFiles)
 				}
 			}()
-			defer a.autoSaving.Delete(key)
+			defer release()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -190,12 +185,7 @@ func (a *App) autoSaveSettings() (enabled bool, dir string) {
 // files can be tried again (for example after the destination directory
 // is fixed or the user reconfigures auto-save).
 func (a *App) clearAutoSaveFailures() {
-	a.autoSaveGen++
-	a.autoSaveFailed.Range(func(key, _ any) bool {
-		a.autoSaveFailed.Delete(key)
-		return true
-	})
-	a.autoSaveDirBad = ""
+	a.autoSave.clearFailures()
 }
 
 // maybeAutoSaveFiles saves any waiting files when auto-save is enabled
@@ -216,86 +206,150 @@ func (a *App) maybeAutoSaveFiles() {
 	}
 
 	if err := autosave.DirOK(dir); err != nil {
-		// Do not mark individual files failed: when the directory is
-		// recreated, the next status update should resume saving.
-		if a.autoSaveDirBad != dir {
-			a.autoSaveDirBad = dir
+		if a.autoSave.markDirBad(dir) {
 			slog.Error("taildrop auto-save directory unavailable", "dir", dir, "err", err)
 		}
 		return
 	}
-	a.autoSaveDirBad = ""
+	a.autoSave.clearDirBad()
 
 	profile := a.waiting.Profile
 	waiting := make(map[string]apitype.WaitingFile, len(a.waiting.Files))
 	for _, f := range a.waiting.Files {
 		waiting[f.Name] = f
 	}
-	// Drop failure memory for files that are no longer waiting in this
-	// profile so a later re-transfer of the same name can be auto-saved
-	// again without affecting other profiles.
-	a.autoSaveFailed.Range(func(key, _ any) bool {
-		file, ok := key.(profileFile)
-		if !ok {
-			a.autoSaveFailed.Delete(key)
-			return true
-		}
-		if file.profile == profile {
-			if _, stillWaiting := waiting[file.name]; !stillWaiting {
-				a.autoSaveFailed.Delete(key)
-			}
-		}
-		return true
-	})
+	skip := a.autoSave.pruneAndSkip(profile, waiting)
 
-	skip := make(map[string]bool)
-	a.autoSaving.Range(func(key, _ any) bool {
-		if file, ok := key.(profileFile); ok && file.profile == profile {
-			skip[file.name] = true
-		}
-		return true
-	})
-	a.autoSaveFailed.Range(func(key, _ any) bool {
-		if file, ok := key.(profileFile); ok && file.profile == profile {
-			skip[file.name] = true
-		}
-		return true
-	})
-
-	gen := a.autoSaveGen
 	for _, name := range autosave.Files(enabled, dir, a.waiting.Files, skip) {
-		key := profileFile{profile: profile, name: name}
-		if _, loaded := a.autoSaving.LoadOrStore(key, struct{}{}); loaded {
+		attempt, ok := a.autoSave.start(profileFile{profile: profile, name: name})
+		if !ok {
 			continue
 		}
 
 		// Avoid overwriting an existing file; pick "name (1).ext", etc.
 		dest := autosave.UniquePath(dir, name)
-		go func(name, dest string) {
+		go func(name, dest string, attempt autoSaveAttempt) {
 			f := gio.FileNewForPath(dest)
 			err := a.saveFile(context.Background(), profile, waiting[name], f)
 			gutil.IdleAdd(func() {
 				gutil.Obj(f).Unref()
-				a.autoSaving.Delete(key)
-				// A file of a profile that isn't current anymore is saved
-				// once its profile's list arrives again.
-				if err == nil || errors.Is(err, tsutil.ErrProfileChanged) {
-					return
-				}
-				// Settings changed while this save was in flight: don't
-				// poison the new configuration, and try again now.
-				if a.autoSaveGen != gen {
+				if a.autoSave.finish(attempt, err) {
 					a.maybeAutoSaveFiles()
-					return
 				}
-				a.autoSaveFailed.Store(key, struct{}{})
 			})
-		}(name, dest)
+		}(name, dest, attempt)
 	}
 }
 
-// profileFile names one profile's waiting file.
 type profileFile struct {
 	profile ipn.ProfileID
 	name    string
+}
+
+type autoSaveAttempt struct {
+	key profileFile
+	gen uint64
+}
+
+type autoSaveState struct {
+	mu       sync.Mutex
+	inFlight map[profileFile]struct{}
+	failed   map[profileFile]struct{}
+	gen      uint64
+	dirBad   string
+}
+
+func (s *autoSaveState) acquire(key profileFile) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.inFlight[key]; busy {
+		return nil, false
+	}
+	if s.inFlight == nil {
+		s.inFlight = make(map[profileFile]struct{})
+	}
+	s.inFlight[key] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		delete(s.inFlight, key)
+		s.mu.Unlock()
+	}, true
+}
+
+func (s *autoSaveState) start(key profileFile) (autoSaveAttempt, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.inFlight[key]; busy {
+		return autoSaveAttempt{}, false
+	}
+	if s.inFlight == nil {
+		s.inFlight = make(map[profileFile]struct{})
+	}
+	s.inFlight[key] = struct{}{}
+	return autoSaveAttempt{key: key, gen: s.gen}, true
+}
+
+func (s *autoSaveState) finish(attempt autoSaveAttempt, err error) (retry bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.inFlight, attempt.key)
+	if err == nil || errors.Is(err, tsutil.ErrProfileChanged) {
+		return false
+	}
+	if attempt.gen != s.gen {
+		return true
+	}
+	if s.failed == nil {
+		s.failed = make(map[profileFile]struct{})
+	}
+	s.failed[attempt.key] = struct{}{}
+	return false
+}
+
+func (s *autoSaveState) clearFailures() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	clear(s.failed)
+	s.dirBad = ""
+}
+
+func (s *autoSaveState) markDirBad(dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirBad == dir {
+		return false
+	}
+	s.dirBad = dir
+	return true
+}
+
+func (s *autoSaveState) clearDirBad() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dirBad = ""
+}
+
+func (s *autoSaveState) pruneAndSkip(profile ipn.ProfileID, waiting map[string]apitype.WaitingFile) map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.failed {
+		if key.profile == profile {
+			if _, stillWaiting := waiting[key.name]; !stillWaiting {
+				delete(s.failed, key)
+			}
+		}
+	}
+	skip := make(map[string]bool)
+	for key := range s.inFlight {
+		if key.profile == profile {
+			skip[key.name] = true
+		}
+	}
+	for key := range s.failed {
+		if key.profile == profile {
+			skip[key.name] = true
+		}
+	}
+	return skip
 }

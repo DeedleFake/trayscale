@@ -13,8 +13,8 @@ import (
 var (
 	pendingA     = apitype.WaitingFile{Name: "a.txt", Size: 1}
 	pendingB     = apitype.WaitingFile{Name: "b.txt", Size: 2}
-	pendingSumA  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	pendingSumB  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	pendingSumA  = fileDigest{0xaa}
+	pendingSumB  = fileDigest{0xbb}
 	pendingItemA = pendingDelete{Profile: "pA", File: pendingA, SHA256: pendingSumA}
 	pendingItemB = pendingDelete{Profile: "pB", File: pendingB, SHA256: pendingSumB}
 )
@@ -32,16 +32,12 @@ func TestPendingDeletesPath(t *testing.T) {
 	require.Equal(t, "/home/u/.local/state/trayscale/pending-deletes.json", pendingDeletesPath(), "a relative XDG_STATE_HOME wasn't ignored")
 }
 
-// TestPendingDeletesTake checks that take returns only the profile's
-// files that are still waiting with the same name and size and a
-// recorded SHA-256 digest, and forgets all of that profile's files
-// either way.
 func TestPendingDeletesTake(t *testing.T) {
 	var p pendingDeletes
 	p.add("pA", pendingA, pendingSumA)
 	p.add("pA", pendingA, pendingSumA)
 	p.add("pA", pendingB, pendingSumB)
-	p.add("pA", pendingA, "")
+	p.add("pA", pendingA, fileDigest{})
 	p.add("pB", pendingA, pendingSumA)
 
 	resent := apitype.WaitingFile{Name: "b.txt", Size: 3}
@@ -98,6 +94,11 @@ func TestPendingDeletesFallback(t *testing.T) {
 	p.add("pA", pendingA, pendingSumA)
 	p = loadPendingDeletes(corrupt)
 	require.Equal(t, []pendingDelete{pendingItemA}, p.take("pA", []apitype.WaitingFile{pendingA}), "a corrupt file wasn't replaced")
+
+	legacy := filepath.Join(dir, "legacy.json")
+	require.NoError(t, os.WriteFile(legacy, []byte(`[{"Profile":"pA","File":{"Name":"a.txt","Size":1}}]`), 0o600))
+	p = loadPendingDeletes(legacy)
+	require.Empty(t, p.list)
 
 	// A regular file where the directory should be.
 	blocker := filepath.Join(dir, "blocker")

@@ -174,6 +174,73 @@ func BenchmarkMullvadPageApplySearch(b *testing.B) {
 	}
 }
 
+func benchMullvadPagePeerRefresh(b *testing.B, query string) {
+	b.Helper()
+	if !initGTK() {
+		b.Skip("no display")
+	}
+
+	self := (&tailcfg.Node{
+		ID:       1,
+		StableID: "self",
+		CapMap:   tailcfg.NodeCapMap{"mullvad": nil},
+	}).View()
+
+	makeStatus := func() *tsutil.IPNStatus {
+		s := &tsutil.IPNStatus{
+			State: ipn.Running,
+			Prefs: (&ipn.Prefs{ExitNodeID: "mullvad-42"}).View(),
+			Peers: make(map[tailcfg.StableNodeID]tailcfg.NodeView, 535),
+		}
+		s.SetSelf(self)
+		for i := range 535 {
+			p := mullvadNode(i)
+			s.Peers[p.StableID()] = p
+		}
+		return s
+	}
+
+	s1 := makeStatus()
+	s2 := makeStatus()
+
+	stack := adw.NewViewStack()
+	defer stack.Unref()
+	page := NewMullvadPage(&App{}, s1)
+	vp := stack.AddNamed(page.Widget(), "mullvad")
+	page.Bind(vp)
+	vp.Unref()
+	defer func() {
+		stack.Remove(page.Widget())
+		page.Widget().Unref()
+	}()
+
+	if !page.Update(s1) || len(page.exitNodes) != 535 {
+		b.Fatalf("expected 535 exit nodes, got %d", len(page.exitNodes))
+	}
+	if query != "" {
+		page.setQuery(query)
+	}
+
+	b.ResetTimer()
+	toggle := false
+	for b.Loop() {
+		toggle = !toggle
+		if toggle {
+			page.Update(s2)
+		} else {
+			page.Update(s1)
+		}
+	}
+}
+
+func BenchmarkMullvadPagePeerRefreshIdle(b *testing.B) {
+	benchMullvadPagePeerRefresh(b, "")
+}
+
+func BenchmarkMullvadPagePeerRefreshSearching(b *testing.B) {
+	benchMullvadPagePeerRefresh(b, "city 1")
+}
+
 func BenchmarkSplitCityState(b *testing.B) {
 	cities := []string{
 		"Ashburn, VA",

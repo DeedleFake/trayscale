@@ -8,7 +8,7 @@ The main window is titled Trayscale. When Tailscale is connected it shows a side
 - `sidebar-sections` shows `This machine`, `Exit Nodes`, `Online`, and `Offline` while connected. A section with no peers has no title.
 - `offline-toggle` hides and shows the `Offline` section from Show Offline Peers in the main menu.
 - `offline-chrome` shows `Not Connected` when Tailscale is down. When Tailscale is logged out it also shows `Login Required`.
-- `profile-private` shows `profile@example.com` in the profile dropdown under `TRAYSCALE_PRIVATE=1`.
+- `profile-private` shows `profile@example.com` in the profile dropdown when one profile exists under `TRAYSCALE_PRIVATE=1`, and `profile-1@example.com`, `profile-2@example.com`, ... when multiple profiles exist.
 
 ## How to get to it (user POV)
 
@@ -27,9 +27,9 @@ Preconditions:
 
 - **Window.** The frame exists after launch. Run `control-trayscale find --role window --name Trayscale --exact`. Output is `frame 'Trayscale'`.
 - **Connected sidebar.** Capture the tree. Run `control-trayscale snapshot --path .agents/skills/verify-trayscale/artifacts/main-window/connected.tree.txt`. The file contains `label 'This machine'`, plus `label 'Exit Nodes'`, `label 'Online'`, and `label 'Offline'` for each section that has peers.
-- **Private profile.** In that same snapshot, `combo box 'profile@example.com'` is present.
+- **Private profile.** In that same snapshot, `combo box 'profile@example.com'` is present with one profile, or `combo box 'profile-<N>@example.com'` when multiple profiles exist.
 - **Offline toggle.** Hide offline peers. Run `control-trayscale action show-offline-peers`, then snapshot `.agents/skills/verify-trayscale/artifacts/main-window/offline-hidden.tree.txt`. It has no `label 'Offline'` and no non-exit offline peer labels. An offline exit node stays under `Exit Nodes`. Run the action again. The next snapshot has `label 'Offline'` back.
-- **Offline chrome.** Only when Tailscale is already down. The snapshot contains `label 'Not Connected'` and `label 'Tailscale is not connected'` and does not contain `label 'This machine'`. When the node is still logged in, the profile combo still shows `profile@example.com` under `TRAYSCALE_PRIVATE=1`. When Tailscale is logged out, the snapshot also contains `grouping 'Login Required'`, `label 'Tailscale must be authenticated before it can connect.'`, and `button 'Open Browser to Login'`. Do not click that button. The combo is then `combo box ''` with `label '(None)'` inside it, not `combo box '(None)'`.
+- **Offline chrome.** Only when Tailscale is already down. The snapshot contains `label 'Not Connected'` and `label 'Tailscale is not connected'` and does not contain `label 'This machine'`. When the node is still logged in, the profile combo still shows `profile@example.com` (or `profile-<N>@example.com` with multiple profiles) under `TRAYSCALE_PRIVATE=1`. When Tailscale is logged out, the snapshot also contains `grouping 'Login Required'`, `label 'Tailscale must be authenticated before it can connect.'`, and `button 'Open Browser to Login'`. Do not click that button. The combo is then `combo box ''` with `label '(None)'` inside it, not `combo box '(None)'`.
 - **Proof.** Keep the snapshot. The frame name `Trayscale` and the section labels (or `Not Connected`) are the end state.
 
 ## Gotchas

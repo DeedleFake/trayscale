@@ -379,5 +379,5 @@ msgstr "Failed to start or stop Tailscale"
 msgid "Restart Trayscale"
 msgstr "Restart Trayscale"
 
-msgid "Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again."
-msgstr "Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again."
+msgid "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."
+msgstr "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."

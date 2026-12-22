@@ -492,7 +492,7 @@ func (a *App) showRunError(err error) {
 func runErrorMessage(err error, orphaned bool) (heading, body string) {
 	if orphaned {
 		return locale.Get("Restart Trayscale"),
-			locale.Get("Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again.")
+			locale.Get("Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again.")
 	}
 	return locale.Get("Failed to start or stop Tailscale"), err.Error()
 }

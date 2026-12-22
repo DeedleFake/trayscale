@@ -33,3 +33,11 @@ func TestDirDeleted(t *testing.T) {
 	require.False(t, dirDeleted(dir), "new directory")
 	require.True(t, dirDeleted(held), "held directory after a new one is made")
 }
+
+func TestDirOrphaned(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+	require.False(t, dirOrphaned(dir, true), "existing directory in a sandbox")
+	require.True(t, dirOrphaned(missing, true), "missing directory in a sandbox")
+	require.False(t, dirOrphaned(missing, false), "missing directory outside of a sandbox")
+}

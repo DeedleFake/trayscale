@@ -378,5 +378,5 @@ msgstr "启动或停止 Tailscale 失败"
 msgid "Restart Trayscale"
 msgstr "请重新启动 Trayscale"
 
-msgid "Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again."
-msgstr "Tailscale 已重新启动（可能是由于更新），Trayscale 无法重新连接。请退出 Trayscale 后重新打开。"
+msgid "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."
+msgstr "Trayscale 无法再访问 Tailscale，可能是因为 Tailscale 已更新或重新启动。请确认 Tailscale 正在运行，然后退出 Trayscale 并重新打开。"

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"os"
 	"slices"
@@ -483,7 +484,7 @@ func (a *App) showRunError(ctx context.Context, err error) {
 			a.notifyAs("tailscale-error", heading, body)
 			return
 		}
-		Info{Heading: heading, Body: glib.MarkupEscapeText(body, -1)}.Show(a, nil)
+		Info{Heading: heading, Body: html.EscapeString(body)}.Show(a, nil)
 	})
 }
 

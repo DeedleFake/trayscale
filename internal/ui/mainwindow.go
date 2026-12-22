@@ -867,8 +867,7 @@ func (win *MainWindow) setStatus(ctx context.Context, s bool) {
 
 		sent, err := app.setRunning(ctx, s)
 		if err != nil {
-			slog.Error("set Tailscale status", "err", err)
-			app.toast(locale.Get("Failed to start or stop Tailscale"))
+			app.showRunError(err)
 		}
 		gutil.IdleAdd(func() {
 			if !sent {

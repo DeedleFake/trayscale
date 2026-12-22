@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -426,8 +427,8 @@ func (a *App) getIPN(ctx context.Context) (*tsutil.IPNStatus, error) {
 
 // setRunning starts Tailscale if up is true and stops it otherwise,
 // offering to log in instead if starting needs it. It reports whether
-// it tried. The result arrives as a status update, and errors as a
-// toast. It blocks, so don't call it from the main thread.
+// it tried. The result arrives as a status update. Callers show errors
+// with showRunError. It blocks, so don't call it from the main thread.
 func (a *App) setRunning(ctx context.Context, up bool) (bool, error) {
 	if up {
 		status, err := a.getIPN(ctx)
@@ -451,12 +452,40 @@ func (a *App) setRunning(ctx context.Context, up bool) (bool, error) {
 		}
 	}
 
-	err := a.bus.SetRunning(ctx, up)
-	if err != nil {
-		slog.Error("set Tailscale status", "err", err)
-		a.toast(locale.Get("Failed to start or stop Tailscale"))
+	return true, a.bus.SetRunning(ctx, up)
+}
+
+// showRunError logs err, which came from starting or stopping
+// Tailscale, and tells the user what went wrong: in a dialog if the
+// window is open, or else in a notification, as the tray menu works
+// without the window. It's safe to call from any thread.
+func (a *App) showRunError(err error) {
+	orphaned := tsutil.SocketOrphaned()
+	slog.Error("set Tailscale status", "err", err, "orphaned", orphaned)
+	if errors.Is(err, context.Canceled) {
+		// Trayscale is quitting.
+		return
 	}
-	return true, nil
+
+	heading, body := runErrorMessage(err, orphaned)
+	gutil.IdleAdd(func() {
+		if a.win == nil {
+			a.notify(heading, body)
+			return
+		}
+		Info{Heading: heading, Body: glib.MarkupEscapeText(body, -1)}.Show(a, nil)
+	})
+}
+
+// runErrorMessage returns what to tell the user about err, which came
+// from starting or stopping Tailscale. orphaned is the result of
+// [tsutil.SocketOrphaned].
+func runErrorMessage(err error, orphaned bool) (heading, body string) {
+	if orphaned {
+		return locale.Get("Restart Trayscale"),
+			locale.Get("Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again.")
+	}
+	return locale.Get("Failed to start or stop Tailscale"), err.Error()
 }
 
 // toast shows msg in the main window, if it's open. It's safe to call
@@ -485,7 +514,7 @@ func (a *App) toggleConn(ctx context.Context) {
 			return err
 		}()
 		if err != nil {
-			slog.Error("set Tailscale status from tray", "err", err)
+			a.showRunError(err)
 		}
 	}()
 }

@@ -362,3 +362,12 @@ msgstr "_Sair"
 
 msgid "_Set URL"
 msgstr "_Definir URL"
+
+msgid "Failed to start or stop Tailscale"
+msgstr "Falha ao iniciar ou parar o Tailscale"
+
+msgid "Restart Trayscale"
+msgstr "Reinicie o Trayscale"
+
+msgid "Tailscale was restarted, possibly by an update, and Trayscale can't reconnect to it. Quit Trayscale and open it again."
+msgstr "O Tailscale foi reiniciado, possivelmente por uma atualização, e o Trayscale não consegue se reconectar a ele. Saia do Trayscale e abra-o novamente."

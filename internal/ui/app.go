@@ -465,11 +465,12 @@ func (a *App) setRunning(ctx context.Context, up bool) (bool, error) {
 // showRunError logs err, which came from starting or stopping
 // Tailscale, and tells the user what went wrong: in a dialog if the
 // window is open, or else in a notification, as the tray menu works
-// without the window. It's safe to call from any thread.
-func (a *App) showRunError(err error) {
+// without the window. It shows nothing once ctx, which is the app's and
+// not the operation's, is canceled. It's safe to call from any thread.
+func (a *App) showRunError(ctx context.Context, err error) {
 	orphaned := tsutil.SocketOrphaned()
 	slog.Error("set Tailscale status", "err", err, "orphaned", orphaned)
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		// Trayscale is quitting.
 		return
 	}
@@ -509,9 +510,9 @@ func (a *App) toast(msg string) {
 
 // toggleConn starts Tailscale if it's offline and stops it otherwise.
 // It doesn't block, so it's safe to call from any thread.
-func (a *App) toggleConn(ctx context.Context) {
+func (a *App) toggleConn(appCtx context.Context) {
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(appCtx, 30*time.Second)
 		defer cancel()
 
 		err := func() error {
@@ -523,7 +524,7 @@ func (a *App) toggleConn(ctx context.Context) {
 			return err
 		}()
 		if err != nil {
-			a.showRunError(err)
+			a.showRunError(appCtx, err)
 		}
 	}()
 }

@@ -43,11 +43,13 @@ func TestShowRunError(t *testing.T) {
 		iterateUntil(t, func() bool { return done })
 	}
 
-	a.showRunError(context.Canceled)
+	quit, cancel := context.WithCancel(t.Context())
+	cancel()
+	a.showRunError(quit, context.Canceled)
 	flush()
 	require.Nil(t, a.win.MainWindow.GetVisibleDialog(), "dialog shown while quitting")
 
-	a.showRunError(errors.New("access denied: <prefs>"))
+	a.showRunError(t.Context(), context.Canceled)
 	flush()
 	dialog := a.win.MainWindow.GetVisibleDialog()
 	require.NotNil(t, dialog, "no dialog shown")

@@ -97,7 +97,14 @@ func previousExitNodeFallbackNotice(node tailcfg.NodeView) string {
 	return locale.Get("No previous exit node was remembered, so Trayscale used a recommended exit node")
 }
 
+// notify shows a notification, replacing the previous one.
 func (a *App) notify(title, body string) {
+	a.notifyAs("tailscale-status", title, body)
+}
+
+// notifyAs is like notify, but only replaces a previous notification
+// with the same id.
+func (a *App) notifyAs(id, title, body string) {
 	// SendNotification requires a registered application.
 	if !a.app.GetIsRegistered() {
 		return
@@ -111,7 +118,7 @@ func (a *App) notify(title, body string) {
 		gutil.Obj(icon).Unref()
 	}
 
-	a.app.SendNotification("tailscale-status", n)
+	a.app.SendNotification(id, n)
 }
 
 func (a *App) spin() {
@@ -470,7 +477,9 @@ func (a *App) showRunError(err error) {
 	heading, body := runErrorMessage(err, orphaned)
 	gutil.IdleAdd(func() {
 		if a.win == nil {
-			a.notify(heading, body)
+			// Its own ID, so that the disconnect that often comes with
+			// the error doesn't replace it.
+			a.notifyAs("tailscale-error", heading, body)
 			return
 		}
 		Info{Heading: heading, Body: glib.MarkupEscapeText(body, -1)}.Show(a, nil)

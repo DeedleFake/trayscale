@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"os"
 	"slices"
@@ -96,7 +98,14 @@ func previousExitNodeFallbackNotice(node tailcfg.NodeView) string {
 	return locale.Get("No previous exit node was remembered, so Trayscale used a recommended exit node")
 }
 
+// notify shows a notification, replacing the previous one.
 func (a *App) notify(title, body string) {
+	a.notifyAs("tailscale-status", title, body)
+}
+
+// notifyAs is like notify, but only replaces a previous notification
+// with the same id.
+func (a *App) notifyAs(id, title, body string) {
 	// SendNotification requires a registered application.
 	if !a.app.GetIsRegistered() {
 		return
@@ -110,7 +119,7 @@ func (a *App) notify(title, body string) {
 		gutil.Obj(icon).Unref()
 	}
 
-	a.app.SendNotification("tailscale-status", n)
+	a.app.SendNotification(id, n)
 }
 
 func (a *App) spin() {
@@ -387,6 +396,9 @@ func (a *App) init(ctx context.Context) {
 
 	gutil.Connect(a.app, a.app.ConnectStartup, func(gio.Application) {
 		a.app.Hold()
+		// Not in onAppActivate, as connecting from the tray menu can
+		// need it before the window has ever been opened.
+		a.addAction(gio.NewSimpleAction("login", nil), func(*glib.Variant) { a.login(ctx) })
 	})
 
 	gutil.Connect(a.app, a.app.ConnectActivate, func(gio.Application) {
@@ -426,8 +438,8 @@ func (a *App) getIPN(ctx context.Context) (*tsutil.IPNStatus, error) {
 
 // setRunning starts Tailscale if up is true and stops it otherwise,
 // offering to log in instead if starting needs it. It reports whether
-// it tried. The result arrives as a status update, and errors as a
-// toast. It blocks, so don't call it from the main thread.
+// it tried. The result arrives as a status update. Callers show errors
+// with showRunError. It blocks, so don't call it from the main thread.
 func (a *App) setRunning(ctx context.Context, up bool) (bool, error) {
 	if up {
 		status, err := a.getIPN(ctx)
@@ -451,12 +463,48 @@ func (a *App) setRunning(ctx context.Context, up bool) (bool, error) {
 		}
 	}
 
-	err := a.bus.SetRunning(ctx, up)
-	if err != nil {
-		slog.Error("set Tailscale status", "err", err)
-		a.toast(locale.Get("Failed to start or stop Tailscale"))
+	return true, a.bus.SetRunning(ctx, up)
+}
+
+// showRunError is showConnError for an error from starting or stopping
+// Tailscale.
+func (a *App) showRunError(ctx context.Context, err error) {
+	a.showConnError(ctx, locale.Get("Failed to start or stop Tailscale"), err)
+}
+
+// showConnError logs err and tells the user what went wrong: in a dialog if the
+// window is open, or else in a notification, as the tray menu works
+// without the window. It shows nothing once ctx, which is the app's and
+// not the operation's, is canceled. It's safe to call from any thread.
+func (a *App) showConnError(ctx context.Context, failed string, err error) {
+	orphaned := tsutil.SocketOrphaned()
+	slog.Error("Tailscale connection", "failed", failed, "err", err, "orphaned", orphaned)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// Trayscale is quitting.
+		return
 	}
-	return true, nil
+
+	heading, body := connErrorMessage(failed, err, orphaned)
+	gutil.IdleAdd(func() {
+		if a.win == nil {
+			// Its own ID, so that the disconnect that often comes with
+			// the error doesn't replace it.
+			a.notifyAs("tailscale-error", heading, body)
+			return
+		}
+		Info{Heading: heading, Body: html.EscapeString(body)}.Show(a, nil)
+	})
+}
+
+// connErrorMessage returns what to tell the user about err. failed says
+// what it stopped, and orphaned is the result of
+// [tsutil.SocketOrphaned].
+func connErrorMessage(failed string, err error, orphaned bool) (heading, body string) {
+	if orphaned {
+		return locale.Get("Restart Trayscale"),
+			locale.Get("Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again.")
+	}
+	return failed, err.Error()
 }
 
 // toast shows msg in the main window, if it's open. It's safe to call
@@ -471,9 +519,9 @@ func (a *App) toast(msg string) {
 
 // toggleConn starts Tailscale if it's offline and stops it otherwise.
 // It doesn't block, so it's safe to call from any thread.
-func (a *App) toggleConn(ctx context.Context) {
+func (a *App) toggleConn(appCtx context.Context) {
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(appCtx, 30*time.Second)
 		defer cancel()
 
 		err := func() error {
@@ -485,7 +533,7 @@ func (a *App) toggleConn(ctx context.Context) {
 			return err
 		}()
 		if err != nil {
-			slog.Error("set Tailscale status from tray", "err", err)
+			a.showRunError(appCtx, err)
 		}
 	}()
 }
@@ -634,8 +682,6 @@ func (a *App) onAppActivate(ctx context.Context) {
 	})
 	a.app.SetAccelsForAction("app.search-peers", []string{"<Ctrl>f"})
 
-	a.addAction(gio.NewSimpleAction("login", nil), func(*glib.Variant) { a.login(ctx) })
-
 	a.win = NewMainWindow(a)
 	a.win.WorkSpinner.SetVisible(a.spinnum > 0)
 	gutil.Connect(a.win.MainWindow, a.win.MainWindow.ConnectCloseRequest, func(gtk.Window) bool {
@@ -663,23 +709,14 @@ func (a *App) onAppActivate(ctx context.Context) {
 
 // login starts an interactive login and opens the login URL. It
 // doesn't block, so it's safe to call from any thread.
-func (a *App) login(ctx context.Context) {
+func (a *App) login(appCtx context.Context) {
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ctx, cancel := context.WithTimeout(appCtx, 10*time.Second)
 		defer cancel()
-
-		fail := func() {
-			gutil.IdleAdd(func() {
-				if a.win != nil {
-					a.win.Toast(locale.Get("Failed to start login"))
-				}
-			})
-		}
 
 		status, err := a.getIPN(ctx)
 		if err != nil {
-			slog.Error("failed to start login", "err", err)
-			fail()
+			a.showConnError(appCtx, locale.Get("Failed to start login"), err)
 			return
 		}
 		if !status.OperatorIsCurrent() {
@@ -689,8 +726,7 @@ func (a *App) login(ctx context.Context) {
 
 		url, err := a.bus.WaitBrowseURL(ctx, tsutil.StartLogin)
 		if err != nil {
-			slog.Error("failed to start login", "err", err)
-			fail()
+			a.showConnError(appCtx, locale.Get("Failed to start login"), err)
 			return
 		}
 		gutil.IdleAdd(func() { a.launchURI(url) })

@@ -372,3 +372,12 @@ msgstr "_Quit"
 
 msgid "_Set URL"
 msgstr "_Set URL"
+
+msgid "Failed to start or stop Tailscale"
+msgstr "Failed to start or stop Tailscale"
+
+msgid "Restart Trayscale"
+msgstr "Restart Trayscale"
+
+msgid "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."
+msgstr "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."

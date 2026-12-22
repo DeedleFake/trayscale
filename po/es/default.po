@@ -362,3 +362,12 @@ msgstr "_Salir"
 
 msgid "_Set URL"
 msgstr "_Establecer URL"
+
+msgid "Failed to start or stop Tailscale"
+msgstr "No se pudo iniciar o detener Tailscale"
+
+msgid "Restart Trayscale"
+msgstr "Reinicie Trayscale"
+
+msgid "Trayscale lost access to Tailscale, possibly because Tailscale was updated or restarted. Make sure that Tailscale is running, then quit Trayscale and open it again."
+msgstr "Trayscale perdió el acceso a Tailscale, posiblemente porque Tailscale se actualizó o se reinició. Asegúrese de que Tailscale esté en ejecución; después, cierre Trayscale por completo y ábralo de nuevo."

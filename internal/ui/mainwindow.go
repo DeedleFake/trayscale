@@ -854,7 +854,7 @@ func removeActionGroup(w *gtk.Widget, prefix string) {
 // setStatus starts Tailscale if s is true and stops it otherwise. The
 // status updates that follow set the switch, unless it couldn't try,
 // in which case it's turned back. It doesn't block.
-func (win *MainWindow) setStatus(ctx context.Context, s bool) {
+func (win *MainWindow) setStatus(appCtx context.Context, s bool) {
 	app := win.app
 	sw := win.StatusSwitch
 	// Keep the switch alive until the result is back on the main
@@ -862,13 +862,12 @@ func (win *MainWindow) setStatus(ctx context.Context, s bool) {
 	sw.Ref()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(appCtx, 30*time.Second)
 		defer cancel()
 
 		sent, err := app.setRunning(ctx, s)
 		if err != nil {
-			slog.Error("set Tailscale status", "err", err)
-			app.toast(locale.Get("Failed to start or stop Tailscale"))
+			app.showRunError(appCtx, err)
 		}
 		gutil.IdleAdd(func() {
 			if !sent {

@@ -3,12 +3,14 @@ package ui
 import (
 	"context"
 	"errors"
+	"html"
 	"testing"
+	"time"
 
+	"codeberg.org/puregotk/puregotk/v4/adw"
 	"deedles.dev/trayscale/internal/gutil"
 	"deedles.dev/trayscale/internal/tsutil"
 	"github.com/stretchr/testify/require"
-	"tailscale.com/ipn"
 )
 
 func TestRunErrorMessage(t *testing.T) {
@@ -24,35 +26,64 @@ func TestRunErrorMessage(t *testing.T) {
 }
 
 // TestShowRunError checks that a failure to start or stop Tailscale
-// opens a dialog in the window, and that quitting doesn't.
+// opens a dialog with the error in the window, however it was started,
+// and that quitting doesn't.
 func TestShowRunError(t *testing.T) {
 	requireGTK(t)
 
-	a := &App{app: newTestApp(t, "run-error"), bus: new(tsutil.Bus), profiles: new(tsutil.Profiles), operatorCheck: true}
-	a.update(ipnStatus(ipn.Stopped, true))
-	a.win = NewMainWindow(a)
-	t.Cleanup(func() {
-		a.win.MainWindow.Destroy()
-		a.win.Dispose()
-	})
-	a.win.MainWindow.Present()
-
-	flush := func() {
-		var done bool
-		gutil.IdleAdd(func() { done = true })
-		iterateUntil(t, func() bool { return done })
+	const failed = "Failed to start or stop Tailscale"
+	tests := []struct {
+		name string
+		run  func(a *App)
+		body string // "" if there should be no dialog
+	}{
+		{"quitting", func(a *App) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			a.showRunError(ctx, context.Canceled)
+		}, ""},
+		{"canceled operation", func(a *App) { a.showRunError(t.Context(), context.Canceled) }, "context canceled"},
+		{"markup", func(a *App) { a.showRunError(t.Context(), errors.New("denied: <b> & 'c'")) }, "denied: <b> & 'c'"},
+		// The bus never runs, so these fail once the context's deadline
+		// passes, without reaching a real tailscaled.
+		{"tray", func(a *App) { a.toggleConn(expiring(t)) }, "context deadline exceeded"},
+		{"switch", func(a *App) { a.win.setStatus(expiring(t), true) }, "context deadline exceeded"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &App{app: newTestApp(t, "run-error"), bus: new(tsutil.Bus), profiles: new(tsutil.Profiles)}
+			a.win = NewMainWindow(a)
+			defer func() {
+				a.win.MainWindow.Destroy()
+				a.win.Widget().Unref()
+			}()
+			a.win.MainWindow.Present()
 
-	quit, cancel := context.WithCancel(t.Context())
-	cancel()
-	a.showRunError(quit, context.Canceled)
-	flush()
-	require.Nil(t, a.win.MainWindow.GetVisibleDialog(), "dialog shown while quitting")
+			tt.run(a)
+			if tt.body == "" {
+				iterateFor(50 * time.Millisecond)
+				require.Nil(t, a.win.MainWindow.GetVisibleDialog())
+				return
+			}
 
-	a.showRunError(t.Context(), context.Canceled)
-	flush()
-	dialog := a.win.MainWindow.GetVisibleDialog()
-	require.NotNil(t, dialog, "no dialog shown")
-	defer dialog.Unref()
-	require.Equal(t, "Failed to start or stop Tailscale", dialog.GetTitle())
+			var visible *adw.Dialog
+			iterateUntil(t, func() bool {
+				visible = a.win.MainWindow.GetVisibleDialog()
+				return visible != nil
+			})
+			defer visible.Unref()
+			dialog := gutil.MustCast[adw.AlertDialog](visible, adw.AlertDialogGLibType())
+			require.Equal(t, failed, dialog.GetHeading())
+			require.True(t, dialog.GetBodyUseMarkup())
+			require.Equal(t, tt.body, html.UnescapeString(dialog.GetBody()))
+			require.NotContains(t, dialog.GetBody(), "<")
+		})
+	}
+}
+
+// expiring returns a context whose deadline passes soon.
+func expiring(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	t.Cleanup(cancel)
+	return ctx
 }

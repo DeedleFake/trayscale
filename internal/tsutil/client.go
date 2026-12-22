@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/client/local"
@@ -47,14 +49,74 @@ func Prefs(ctx context.Context) (*ipn.Prefs, error) {
 	return localClient.GetPrefs(ctx)
 }
 
+// cliFatal receives fatal errors from the runCLI call in progress, or
+// is nil if there is none.
+var cliFatal atomic.Pointer[chan error]
+
+func init() {
+	// The default exits the whole process.
+	cli.Fatalf = func(format string, a ...any) {
+		err := errors.New(strings.TrimSpace(fmt.Sprintf(format, a...)))
+		slog.Error("fatal error from the Tailscale CLI", "err", err)
+		if c := cliFatal.Load(); c != nil {
+			select {
+			case *c <- err:
+			default:
+			}
+		}
+		// The CLI doesn't expect this to return.
+		runtime.Goexit()
+	}
+}
+
+// runCLI calls run, which runs a command of the Tailscale CLI, and
+// returns its error, including one that the CLI considers fatal. The
+// CLI can report those from another goroutine, in which case ctx is
+// canceled to end the command. Calls must not overlap, which
+// [Bus.SetRunning] makes sure of.
+func runCLI(ctx context.Context, run func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	fatal := make(chan error, 1)
+	cliFatal.Store(&fatal)
+	defer cliFatal.Store(nil)
+
+	// Its own goroutine, as a fatal error ends the one it happens on.
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = run(ctx)
+	}()
+
+	select {
+	case <-done:
+	case ferr := <-fatal:
+		cancel()
+		<-done
+		return ferr
+	}
+	select {
+	case ferr := <-fatal:
+		return ferr
+	default:
+		return err
+	}
+}
+
 // Start connects the local peer to the Tailscale network.
 func Start(ctx context.Context) error {
-	return cli.RunWithContext(ctx, []string{"up"})
+	return runCLI(ctx, func(ctx context.Context) error {
+		return cli.RunWithContext(ctx, []string{"up"})
+	})
 }
 
 // Stop disconnects the local peer from the Tailscale network.
 func Stop(ctx context.Context) error {
-	return cli.RunWithContext(ctx, []string{"down"})
+	return runCLI(ctx, func(ctx context.Context) error {
+		return cli.RunWithContext(ctx, []string{"down"})
+	})
 }
 
 // ConcreteExitNode is a validated non-empty, non-automatic exit node ID.

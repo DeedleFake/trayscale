@@ -46,9 +46,10 @@ func (h *dirHandle) socketPath(base string) string {
 }
 
 type dirCache struct {
-	mu  sync.Mutex
-	dir *dirHandle
-	gen uint64
+	mu     sync.Mutex
+	dir    *dirHandle
+	gen    uint64
+	closed bool
 }
 
 func (c *dirCache) acquire(dir string) (*dirHandle, uint64) {
@@ -73,8 +74,12 @@ func (c *dirCache) acquireIfNewer(dir string, staleGen uint64) *dirHandle {
 
 func (c *dirCache) replace(dir string, fd int) *dirHandle {
 	h := newDirHandle(dir, fd)
-	h.refs.Add(1)
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return h
+	}
+	h.refs.Add(1)
 	old := c.dir
 	c.dir = h
 	c.gen++
@@ -87,6 +92,7 @@ func (c *dirCache) replace(dir string, fd int) *dirHandle {
 
 func (c *dirCache) close() {
 	c.mu.Lock()
+	c.closed = true
 	old := c.dir
 	c.dir = nil
 	c.gen++

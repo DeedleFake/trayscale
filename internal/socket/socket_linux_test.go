@@ -736,3 +736,67 @@ func TestSpawnFlatpakPortal(t *testing.T) {
 		assertDirConnects(t, fd)
 	})
 }
+
+func TestDialerCloseDuringRefreshDoesNotLeakFD(t *testing.T) {
+	dir := t.TempDir()
+	sockPath := filepath.Join(t.TempDir(), "missing", "tailscaled.sock")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var fetches atomic.Int32
+	var fetchedFD atomic.Int32
+
+	d := &Dialer{
+		isSandboxed: func() bool { return true },
+		Dial: func(ctx context.Context, path string) (net.Conn, error) {
+			var st unix.Stat_t
+			if err := unix.Fstat(int(fetchedFD.Load()), &st); err != nil {
+				return nil, fmt.Errorf("fetched fd not open during dial: %w", err)
+			}
+			c1, c2 := net.Pipe()
+			_ = c2.Close()
+			return c1, nil
+		},
+		fetchDirFD: func(ctx context.Context, _ string) (int, error) {
+			if fetches.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			fd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				return -1, err
+			}
+			fetchedFD.Store(int32(fd))
+			return fd, nil
+		},
+	}
+
+	dialDone := make(chan error, 1)
+	go func() {
+		conn, err := d.DialContext(t.Context(), sockPath)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		dialDone <- err
+	}()
+
+	<-entered
+	d.Close()
+	close(release)
+
+	require.NoError(t, <-dialDone)
+	var st unix.Stat_t
+	require.ErrorIs(t, unix.Fstat(int(fetchedFD.Load()), &st), unix.EBADF)
+	d.cache.mu.Lock()
+	require.Nil(t, d.cache.dir)
+	d.cache.mu.Unlock()
+
+	conn, err := d.DialContext(t.Context(), sockPath)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.Equal(t, int32(2), fetches.Load())
+	require.ErrorIs(t, unix.Fstat(int(fetchedFD.Load()), &st), unix.EBADF)
+	d.cache.mu.Lock()
+	require.Nil(t, d.cache.dir)
+	d.cache.mu.Unlock()
+}

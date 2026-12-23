@@ -1,24 +1,17 @@
-package tsutil
+package socket
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
-	"tailscale.com/paths"
-	"tailscale.com/safesocket"
 )
 
 const (
@@ -30,8 +23,7 @@ const (
 	flatpakSpawnNoNetwork     uint32 = 1 << 3
 	flatpakSpawnWatchBus      uint32 = 1 << 4
 
-	defaultMinRefreshInterval = 2 * time.Second
-	defaultRefreshTimeout     = 10 * time.Second
+	defaultRefreshTimeout = 10 * time.Second
 
 	flatpakPortalDest  = "org.freedesktop.portal.Flatpak"
 	flatpakPortalPath  = dbus.ObjectPath("/org/freedesktop/portal/Flatpak")
@@ -42,225 +34,6 @@ const (
 // sending a status byte (for example, because the running app commit
 // was pruned after a flatpak update).
 var errHelperEOF = errors.New("socket helper exited without replying")
-
-var defaultSocketResolver = newSocketResolver()
-
-func init() {
-	localClient.Dial = defaultSocketResolver.dial
-}
-
-// dirHandle holds a reference-counted directory FD opened in a fresh
-// Flatpak sandbox so dials can reach the current tailscaled socket via
-// /proc/self/fd/<fd>/<base> even when this sandbox's bind mount is
-// stale or missing.
-type dirHandle struct {
-	path string
-	fd   int
-	refs atomic.Int32
-}
-
-func newDirHandle(path string, fd int, initialRefs int32) *dirHandle {
-	h := &dirHandle{path: path, fd: fd}
-	h.refs.Store(initialRefs)
-	return h
-}
-
-// acquire increments the handle's reference count. Callers must hold
-// socketResolver.mu so the cached handle has at least one live ref.
-func (h *dirHandle) acquire() *dirHandle {
-	h.refs.Add(1)
-	return h
-}
-
-func (h *dirHandle) release() {
-	if h.refs.Add(-1) == 0 {
-		_ = unix.Close(h.fd)
-	}
-}
-
-func (h *dirHandle) socketPath(base string) string {
-	return fmt.Sprintf("/proc/self/fd/%d/%s", h.fd, base)
-}
-
-// socketResolver dials the tailscaled Unix socket, transparently
-// recovering from a stale or missing /run/tailscale bind mount inside
-// a Flatpak sandbox by fetching a fresh directory FD via the Flatpak
-// portal.
-type socketResolver struct {
-	mu  sync.Mutex
-	dir *dirHandle
-	gen uint64
-
-	refreshMu   sync.Mutex
-	lastFail    time.Time
-	lastFailErr error
-
-	socketPath         func() string
-	isSandboxed        func() bool
-	fetchDirFD         func(ctx context.Context, dir string) (int, error)
-	dialUnix           func(ctx context.Context, path string) (net.Conn, error)
-	now                func() time.Time
-	minRefreshInterval time.Duration
-}
-
-func newSocketResolver() *socketResolver {
-	return &socketResolver{
-		socketPath: func() string {
-			if localClient.Socket != "" {
-				return localClient.Socket
-			}
-			return paths.DefaultTailscaledSocket()
-		},
-		isSandboxed: sync.OnceValue(func() bool {
-			_, err := os.Stat("/.flatpak-info")
-			return err == nil
-		}),
-		fetchDirFD:         spawnFlatpakSocketDirFD,
-		dialUnix:           safesocket.ConnectContext,
-		now:                time.Now,
-		minRefreshInterval: defaultMinRefreshInterval,
-	}
-}
-
-func (r *socketResolver) acquireDir(dir string) (*dirHandle, uint64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.dir != nil && r.dir.path == dir {
-		return r.dir.acquire(), r.gen
-	}
-	return nil, r.gen
-}
-
-func (r *socketResolver) close() {
-	r.mu.Lock()
-	old := r.dir
-	r.dir = nil
-	r.gen++
-	r.mu.Unlock()
-	if old != nil {
-		old.release()
-	}
-}
-
-func (r *socketResolver) dial(ctx context.Context, _, addr string) (net.Conn, error) {
-	if addr != "local-tailscaled.sock:80" {
-		return nil, fmt.Errorf("unexpected URL address %q", addr)
-	}
-
-	sock := r.socketPath()
-	dir := filepath.Dir(sock)
-	base := filepath.Base(sock)
-
-	h, gen := r.acquireDir(dir)
-	if h != nil {
-		if !fdDeleted(h.fd) {
-			c, err := r.dialUnix(ctx, h.socketPath(base))
-			if err == nil {
-				h.release()
-				return c, nil
-			}
-			if !fdDeleted(h.fd) {
-				h.release()
-				return nil, err
-			}
-		}
-		h.release()
-
-		newH, err := r.refresh(ctx, dir, gen)
-		if err != nil {
-			return nil, err
-		}
-		defer newH.release()
-		return r.dialUnix(ctx, newH.socketPath(base))
-	}
-
-	sandboxed := r.isSandboxed()
-	if !dirOrphaned(dir, sandboxed) {
-		c, err := r.dialUnix(ctx, sock)
-		if err == nil {
-			return c, nil
-		}
-		if !sandboxed || !dirOrphaned(dir, sandboxed) {
-			return nil, err
-		}
-	}
-
-	if !sandboxed {
-		return r.dialUnix(ctx, sock)
-	}
-
-	newH, err := r.refresh(ctx, dir, gen)
-	if err != nil {
-		return nil, err
-	}
-	defer newH.release()
-	return r.dialUnix(ctx, newH.socketPath(base))
-}
-
-func (r *socketResolver) refresh(ctx context.Context, dir string, staleGen uint64) (*dirHandle, error) {
-	r.refreshMu.Lock()
-	defer r.refreshMu.Unlock()
-
-	r.mu.Lock()
-	if r.gen != staleGen && r.dir != nil && r.dir.path == dir && !fdDeleted(r.dir.fd) {
-		h := r.dir.acquire()
-		r.mu.Unlock()
-		return h, nil
-	}
-	r.mu.Unlock()
-
-	if !r.lastFail.IsZero() && r.now().Sub(r.lastFail) < r.minRefreshInterval {
-		return nil, r.lastFailErr
-	}
-
-	fd, err := r.fetchDirFD(ctx, dir)
-	if err != nil {
-		r.lastFail = r.now()
-		r.lastFailErr = err
-		return nil, err
-	}
-	r.lastFail = time.Time{}
-	r.lastFailErr = nil
-
-	h := newDirHandle(dir, fd, 2) // 1 for r.dir, 1 for caller.
-	r.mu.Lock()
-	old := r.dir
-	r.dir = h
-	r.gen++
-	r.mu.Unlock()
-	if old != nil {
-		old.release()
-	}
-
-	slog.Info("refreshed tailscaled socket directory", "dir", dir)
-	return h, nil
-}
-
-// dirOrphaned reports whether path leads to a deleted directory, or to
-// nothing in a Flatpak sandbox, where a directory made later doesn't
-// show up.
-func dirOrphaned(path string, sandboxed bool) bool {
-	if dirDeleted(path) {
-		return true
-	}
-	_, err := os.Stat(path)
-	return sandboxed && errors.Is(err, fs.ErrNotExist)
-}
-
-// dirDeleted reports whether path still leads to a directory that has
-// been deleted. A directory that just doesn't exist doesn't count.
-func dirDeleted(path string) bool {
-	var st unix.Stat_t
-	err := unix.Stat(path, &st)
-	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Nlink == 0
-}
-
-// fdDeleted reports whether fd no longer refers to a live directory.
-func fdDeleted(fd int) bool {
-	var st unix.Stat_t
-	err := unix.Fstat(fd, &st)
-	return err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Nlink == 0
-}
 
 func spawnFlatpakSocketDirFD(ctx context.Context, dir string) (int, error) {
 	deadline, hasDeadline := ctx.Deadline()
@@ -425,11 +198,11 @@ func recvDirFD(uconn *net.UnixConn) (int, error) {
 	return fds[0], nil
 }
 
-// MaybeRunSocketHelper handles the internal helper invocation spawned
+// MaybeRunHelper handles the internal helper invocation spawned
 // through org.freedesktop.portal.Flatpak.Spawn to obtain a fresh
-// directory FD for the tailscaled socket. It returns (exitCode, true)
-// if args invoked the helper mode.
-func MaybeRunSocketHelper(args []string) (int, bool) {
+// directory FD for a socket. It returns (exitCode, true) if args
+// invoked the helper mode.
+func MaybeRunHelper(args []string) (int, bool) {
 	if len(args) == 2 && args[0] == socketHelperFlag {
 		if err := sendSocketDirFD(socketHelperFD, args[1]); err != nil {
 			return 1, true

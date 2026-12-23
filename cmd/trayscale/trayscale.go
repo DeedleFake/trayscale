@@ -10,7 +10,7 @@ import (
 
 	"deedles.dev/trayscale"
 	"deedles.dev/trayscale/internal/locale"
-	"deedles.dev/trayscale/internal/tsutil"
+	"deedles.dev/trayscale/internal/socket"
 	"deedles.dev/trayscale/internal/ui"
 )
 
@@ -44,7 +44,7 @@ func profile() func() {
 }
 
 func main() {
-	if code, ok := tsutil.MaybeRunSocketHelper(os.Args[1:]); ok {
+	if code, ok := socket.MaybeRunHelper(os.Args[1:]); ok {
 		os.Exit(code)
 	}
 

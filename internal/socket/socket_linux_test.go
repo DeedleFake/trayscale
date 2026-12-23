@@ -1,4 +1,4 @@
-package tsutil
+package socket
 
 import (
 	"bytes"
@@ -21,6 +21,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
+
+func TestMain(m *testing.M) {
+	if code, ok := MaybeRunHelper(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
 
 func TestDirDeleted(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tailscale")
@@ -159,9 +166,14 @@ func startPingServer(t *testing.T, dir, reply string) *http.Server {
 	return srv
 }
 
-func httpGetVia(t *testing.T, r *socketResolver) string {
+func httpGetVia(t *testing.T, d *Dialer, sockPath string) string {
 	t.Helper()
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: r.dial}}
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, sockPath)
+		},
+	}}
 	resp, err := client.Get("http://local-tailscaled.sock/ping")
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -170,7 +182,7 @@ func httpGetVia(t *testing.T, r *socketResolver) string {
 	return string(body)
 }
 
-func TestSocketResolverRecoversStaleDir(t *testing.T) {
+func TestDialerRecoversStaleDir(t *testing.T) {
 	base := t.TempDir()
 
 	// dir1 mimics a deleted bind mount held open in the sandbox.
@@ -192,22 +204,22 @@ func TestSocketResolverRecoversStaleDir(t *testing.T) {
 
 	dirs := []string{dir2, dir3}
 	var fetches atomic.Int32
-	r := newSocketResolver()
-	defer r.close()
-	r.socketPath = func() string { return held1Sock }
-	r.isSandboxed = func() bool { return true }
-	r.fetchDirFD = func(ctx context.Context, dir string) (int, error) {
-		i := int(fetches.Add(1)) - 1
-		require.Less(t, i, len(dirs))
-		return unix.Open(dirs[i], unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	d := &Dialer{
+		isSandboxed: func() bool { return true },
+		fetchDirFD: func(ctx context.Context, dir string) (int, error) {
+			i := int(fetches.Add(1)) - 1
+			require.Less(t, i, len(dirs))
+			return unix.Open(dirs[i], unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		},
 	}
+	defer d.Close()
 
 	// First dial refreshes from stale dir1 -> dir2.
-	require.Equal(t, "server2", httpGetVia(t, r))
+	require.Equal(t, "server2", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(1), fetches.Load())
 
 	// Second dial reuses cached dir2 handle without refreshing.
-	require.Equal(t, "server2", httpGetVia(t, r))
+	require.Equal(t, "server2", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(1), fetches.Load())
 
 	// Deleting dir2 simulates another tailscaled restart.
@@ -216,25 +228,25 @@ func TestSocketResolverRecoversStaleDir(t *testing.T) {
 	require.NoError(t, os.Remove(dir2))
 
 	// Next dial detects fdDeleted(dir2) and refreshes to dir3.
-	require.Equal(t, "server3", httpGetVia(t, r))
+	require.Equal(t, "server3", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(2), fetches.Load())
 }
 
-func TestSocketResolverSingleflightAndCooldown(t *testing.T) {
+func TestDialerSingleflightAndCooldown(t *testing.T) {
 	base := t.TempDir()
 	missingSock := filepath.Join(base, "missing", "tailscaled.sock")
 
 	t.Run("unsandboxed missing dir does not refresh", func(t *testing.T) {
 		var fetches atomic.Int32
-		r := newSocketResolver()
-		defer r.close()
-		r.socketPath = func() string { return missingSock }
-		r.isSandboxed = func() bool { return false }
-		r.fetchDirFD = func(ctx context.Context, dir string) (int, error) {
-			fetches.Add(1)
-			return -1, errors.New("should not be called")
+		d := &Dialer{
+			isSandboxed: func() bool { return false },
+			fetchDirFD: func(ctx context.Context, dir string) (int, error) {
+				fetches.Add(1)
+				return -1, errors.New("should not be called")
+			},
 		}
-		_, err := r.dial(t.Context(), "tcp", "local-tailscaled.sock:80")
+		defer d.Close()
+		_, err := d.DialContext(t.Context(), missingSock)
 		require.Error(t, err)
 		require.Equal(t, int32(0), fetches.Load())
 	})
@@ -248,24 +260,24 @@ func TestSocketResolverSingleflightAndCooldown(t *testing.T) {
 		entered := make(chan struct{})
 		release := make(chan struct{})
 
-		r := newSocketResolver()
-		defer r.close()
-		r.socketPath = func() string { return missingSock }
-		r.isSandboxed = func() bool { return true }
-		r.fetchDirFD = func(ctx context.Context, _ string) (int, error) {
-			if fetches.Add(1) == 1 {
-				close(entered)
-				<-release
-			}
-			return unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		d := &Dialer{
+			isSandboxed: func() bool { return true },
+			fetchDirFD: func(ctx context.Context, _ string) (int, error) {
+				if fetches.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			},
 		}
+		defer d.Close()
 
 		const n = 5
 		var wg sync.WaitGroup
 		results := make(chan string, n)
 		for range n {
 			wg.Go(func() {
-				results <- httpGetVia(t, r)
+				results <- httpGetVia(t, d, missingSock)
 			})
 		}
 
@@ -291,36 +303,36 @@ func TestSocketResolverSingleflightAndCooldown(t *testing.T) {
 		var fetches int
 		errDown := errors.New("portal unavailable")
 
-		r := newSocketResolver()
-		defer r.close()
-		r.socketPath = func() string { return missingSock }
-		r.isSandboxed = func() bool { return true }
-		r.now = func() time.Time {
-			mu.Lock()
-			defer mu.Unlock()
-			return now
+		d := &Dialer{
+			isSandboxed: func() bool { return true },
+			now: func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return now
+			},
+			fetchDirFD: func(ctx context.Context, _ string) (int, error) {
+				mu.Lock()
+				fetches++
+				n := fetches
+				mu.Unlock()
+				if n == 1 {
+					return -1, errDown
+				}
+				return unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			},
 		}
-		r.fetchDirFD = func(ctx context.Context, _ string) (int, error) {
-			mu.Lock()
-			fetches++
-			n := fetches
-			mu.Unlock()
-			if n == 1 {
-				return -1, errDown
-			}
-			return unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		}
+		defer d.Close()
 
-		_, err := r.dial(t.Context(), "tcp", "local-tailscaled.sock:80")
+		_, err := d.DialContext(t.Context(), missingSock)
 		require.ErrorIs(t, err, errDown)
-		_, err = r.dial(t.Context(), "tcp", "local-tailscaled.sock:80")
+		_, err = d.DialContext(t.Context(), missingSock)
 		require.ErrorIs(t, err, errDown)
 		require.Equal(t, 1, fetches)
 
 		mu.Lock()
 		now = now.Add(defaultMinRefreshInterval)
 		mu.Unlock()
-		require.Equal(t, "after-cooldown", httpGetVia(t, r))
+		require.Equal(t, "after-cooldown", httpGetVia(t, d, missingSock))
 		require.Equal(t, 2, fetches)
 	})
 }

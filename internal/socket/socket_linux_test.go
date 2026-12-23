@@ -29,6 +29,16 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func openDeletedDir(t *testing.T, dir string) string {
+	t.Helper()
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	f, err := os.Open(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	require.NoError(t, os.Remove(dir))
+	return fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+}
+
 func TestDirDeleted(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tailscale")
 	require.False(t, dirDeleted(dir), "missing directory")
@@ -36,8 +46,6 @@ func TestDirDeleted(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.False(t, dirDeleted(dir), "existing directory")
 
-	// The open file keeps the deleted directory reachable, as a bind
-	// mount does.
 	f, err := os.Open(dir)
 	require.NoError(t, err)
 	defer f.Close()
@@ -49,8 +57,6 @@ func TestDirDeleted(t *testing.T) {
 	require.True(t, dirDeleted(held), "held directory after it's deleted")
 	require.True(t, fdDeleted(int(f.Fd())), "open fd after it's deleted")
 
-	// tailscaled restarting makes a new directory at the same path,
-	// which doesn't bring the old one back.
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.False(t, dirDeleted(dir), "new directory")
 	require.True(t, dirDeleted(held), "held directory after a new one is made")
@@ -128,20 +134,14 @@ func TestSocketHelperRoundTrip(t *testing.T) {
 	})
 
 	t.Run("deleted dir", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "gone")
-		require.NoError(t, os.Mkdir(dir, 0o755))
-		f, err := os.Open(dir)
-		require.NoError(t, err)
-		defer f.Close()
-		require.NoError(t, os.Remove(dir))
-
+		held := openDeletedDir(t, filepath.Join(t.TempDir(), "gone"))
 		parent, childFD := newUnixConnPair(t)
 		errc := make(chan error, 1)
 		go func() {
-			errc <- sendSocketDirFD(childFD, fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+			errc <- sendSocketDirFD(childFD, held)
 		}()
 
-		_, err = recvDirFD(parent)
+		_, err := recvDirFD(parent)
 		require.ErrorContains(t, err, "socket directory already deleted")
 		require.Error(t, <-errc)
 	})
@@ -150,7 +150,7 @@ func TestSocketHelperRoundTrip(t *testing.T) {
 		parent, childFD := newUnixConnPair(t)
 		require.NoError(t, unix.Close(childFD))
 		_, err := recvDirFD(parent)
-		require.ErrorIs(t, err, errHelperEOF)
+		require.ErrorIs(t, err, errHelperNoReply)
 	})
 }
 
@@ -184,15 +184,7 @@ func httpGetVia(t *testing.T, d *Dialer, sockPath string) string {
 
 func TestDialerRecoversStaleDir(t *testing.T) {
 	base := t.TempDir()
-
-	// dir1 mimics a deleted bind mount held open in the sandbox.
-	dir1 := filepath.Join(base, "dir1")
-	require.NoError(t, os.Mkdir(dir1, 0o755))
-	held1, err := os.Open(dir1)
-	require.NoError(t, err)
-	defer held1.Close()
-	require.NoError(t, os.Remove(dir1))
-	held1Sock := filepath.Join(fmt.Sprintf("/proc/self/fd/%d", held1.Fd()), "tailscaled.sock")
+	held1Sock := filepath.Join(openDeletedDir(t, filepath.Join(base, "dir1")), "tailscaled.sock")
 
 	dir2 := filepath.Join(base, "dir2")
 	require.NoError(t, os.Mkdir(dir2, 0o755))
@@ -214,20 +206,16 @@ func TestDialerRecoversStaleDir(t *testing.T) {
 	}
 	defer d.Close()
 
-	// First dial refreshes from stale dir1 -> dir2.
 	require.Equal(t, "server2", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(1), fetches.Load())
 
-	// Second dial reuses cached dir2 handle without refreshing.
 	require.Equal(t, "server2", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(1), fetches.Load())
 
-	// Deleting dir2 simulates another tailscaled restart.
 	require.NoError(t, srv2.Close())
 	_ = os.Remove(filepath.Join(dir2, "tailscaled.sock"))
 	require.NoError(t, os.Remove(dir2))
 
-	// Next dial detects fdDeleted(dir2) and refreshes to dir3.
 	require.Equal(t, "server3", httpGetVia(t, d, held1Sock))
 	require.Equal(t, int32(2), fetches.Load())
 }
@@ -339,7 +327,7 @@ func TestDialerSingleflightAndCooldown(t *testing.T) {
 
 type fakeFlatpakPortal struct {
 	t      *testing.T
-	handle func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags uint32, opts map[string]dbus.Variant) (uint32, *dbus.Error)
+	handle func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags flatpakSpawnFlags, opts map[string]dbus.Variant) (uint32, *dbus.Error)
 }
 
 func startFakeFlatpakPortal(t *testing.T, portal *fakeFlatpakPortal) string {
@@ -492,7 +480,7 @@ func readDBusMsg(c *net.UnixConn) (msgType byte, serial uint32, member, sig stri
 	return msgType, serial, member, sig, rest[paddedHdrLen:], fds, nil
 }
 
-func decodeSpawnBody(t *testing.T, body []byte, rawFDs []int) ([]byte, [][]byte, map[uint32]dbus.UnixFD, map[string]string, uint32, map[string]dbus.Variant) {
+func decodeSpawnBody(t *testing.T, body []byte, rawFDs []int) ([]byte, [][]byte, map[uint32]dbus.UnixFD, map[string]string, flatpakSpawnFlags, map[string]dbus.Variant) {
 	t.Helper()
 	order := binary.LittleEndian
 	r := dbusReader{b: body}
@@ -527,7 +515,7 @@ func decodeSpawnBody(t *testing.T, body []byte, rawFDs []int) ([]byte, [][]byte,
 		envs[k] = r.str(order)
 	}
 
-	flags := r.u32(order)
+	flags := flatpakSpawnFlags(r.u32(order))
 	optsLen := int(r.u32(order))
 	r.align(8)
 	require.Zero(t, optsLen)
@@ -570,18 +558,15 @@ func readAuthLine(c *net.UnixConn) (string, error) {
 	}
 }
 
-func serveFakePortalConn(t *testing.T, c *net.UnixConn, portal *fakeFlatpakPortal) {
-	defer c.Close()
-
-	// Consume NUL byte from EXTERNAL auth.
+func handleDBusExternalAuth(c *net.UnixConn) error {
 	var nul [1]byte
 	if _, err := io.ReadFull(c, nul[:]); err != nil {
-		return
+		return err
 	}
 	for {
 		line, err := readAuthLine(c)
 		if err != nil {
-			return
+			return err
 		}
 		switch {
 		case line == "AUTH":
@@ -591,13 +576,20 @@ func serveFakePortalConn(t *testing.T, c *net.UnixConn, portal *fakeFlatpakPorta
 		case line == "NEGOTIATE_UNIX_FD":
 			_, _ = io.WriteString(c, "AGREE_UNIX_FD\r\n")
 		case line == "BEGIN":
-			goto messages
+			return nil
 		default:
 			_, _ = io.WriteString(c, "ERROR\r\n")
 		}
 	}
+}
 
-messages:
+func serveFakePortalConn(t *testing.T, c *net.UnixConn, portal *fakeFlatpakPortal) {
+	defer c.Close()
+
+	if err := handleDBusExternalAuth(c); err != nil {
+		return
+	}
+
 	for {
 		_, serial, member, sig, body, rawFDs, err := readDBusMsg(c)
 		if err != nil {
@@ -684,7 +676,7 @@ func TestSpawnFlatpakPortal(t *testing.T) {
 		var calls atomic.Int32
 		addr := startFakeFlatpakPortal(t, &fakeFlatpakPortal{
 			t: t,
-			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags uint32, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
+			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags flatpakSpawnFlags, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
 				calls.Add(1)
 				require.Equal(t, []byte{0}, cwd)
 				require.Equal(t, flatpakSpawnNoNetwork|flatpakSpawnWatchBus, flags)
@@ -702,7 +694,7 @@ func TestSpawnFlatpakPortal(t *testing.T) {
 		var calls atomic.Int32
 		addr := startFakeFlatpakPortal(t, &fakeFlatpakPortal{
 			t: t,
-			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags uint32, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
+			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags flatpakSpawnFlags, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
 				if calls.Add(1) == 1 {
 					require.Zero(t, flags&flatpakSpawnLatestVersion)
 					if rawFD, ok := fds[socketHelperFD]; ok {
@@ -725,7 +717,7 @@ func TestSpawnFlatpakPortal(t *testing.T) {
 		var calls atomic.Int32
 		addr := startFakeFlatpakPortal(t, &fakeFlatpakPortal{
 			t: t,
-			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags uint32, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
+			handle: func(cwd []byte, argv [][]byte, fds map[uint32]dbus.UnixFD, envs map[string]string, flags flatpakSpawnFlags, opts map[string]dbus.Variant) (uint32, *dbus.Error) {
 				if calls.Add(1) == 1 {
 					require.Zero(t, flags&flatpakSpawnLatestVersion)
 					if rawFD, ok := fds[socketHelperFD]; ok {

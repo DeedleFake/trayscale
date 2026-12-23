@@ -23,26 +23,15 @@ var defaultIsSandboxed = sync.OnceValue(func() bool {
 	return err == nil
 })
 
-// dirHandle holds a reference-counted directory FD opened in a fresh
-// Flatpak sandbox so dials can reach the current socket via
-// /proc/self/fd/<fd>/<base> even when this sandbox's bind mount is
-// stale or missing.
 type dirHandle struct {
 	path string
 	fd   int
 	refs atomic.Int32
 }
 
-func newDirHandle(path string, fd int, initialRefs int32) *dirHandle {
+func newDirHandle(path string, fd int) *dirHandle {
 	h := &dirHandle{path: path, fd: fd}
-	h.refs.Store(initialRefs)
-	return h
-}
-
-// acquire increments the handle's reference count. Callers must hold
-// Dialer.mu so the cached handle has at least one live ref.
-func (h *dirHandle) acquire() *dirHandle {
-	h.refs.Add(1)
+	h.refs.Store(1)
 	return h
 }
 
@@ -56,6 +45,57 @@ func (h *dirHandle) socketPath(base string) string {
 	return fmt.Sprintf("/proc/self/fd/%d/%s", h.fd, base)
 }
 
+type dirCache struct {
+	mu  sync.Mutex
+	dir *dirHandle
+	gen uint64
+}
+
+func (c *dirCache) acquire(dir string) (*dirHandle, uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dir != nil && c.dir.path == dir {
+		c.dir.refs.Add(1)
+		return c.dir, c.gen
+	}
+	return nil, c.gen
+}
+
+func (c *dirCache) acquireIfNewer(dir string, staleGen uint64) *dirHandle {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != staleGen && c.dir != nil && c.dir.path == dir && !fdDeleted(c.dir.fd) {
+		c.dir.refs.Add(1)
+		return c.dir
+	}
+	return nil
+}
+
+func (c *dirCache) replace(dir string, fd int) *dirHandle {
+	h := newDirHandle(dir, fd)
+	h.refs.Add(1)
+	c.mu.Lock()
+	old := c.dir
+	c.dir = h
+	c.gen++
+	c.mu.Unlock()
+	if old != nil {
+		old.release()
+	}
+	return h
+}
+
+func (c *dirCache) close() {
+	c.mu.Lock()
+	old := c.dir
+	c.dir = nil
+	c.gen++
+	c.mu.Unlock()
+	if old != nil {
+		old.release()
+	}
+}
+
 // Dialer dials Unix domain sockets and, inside a Flatpak sandbox on
 // Linux, transparently recovers when a bind-mounted socket directory
 // has been deleted or was absent at launch by obtaining a fresh
@@ -64,15 +104,12 @@ type Dialer struct {
 	// Dial connects to a Unix socket at path. If nil, net.Dialer is used.
 	Dial func(ctx context.Context, path string) (net.Conn, error)
 
-	mu  sync.Mutex
-	dir *dirHandle
-	gen uint64
+	cache dirCache
 
 	refreshMu   sync.Mutex
 	lastFail    time.Time
 	lastFailErr error
 
-	// Test seams (defaulted lazily when nil/zero).
 	isSandboxed        func() bool
 	fetchDirFD         func(ctx context.Context, dir string) (int, error)
 	now                func() time.Time
@@ -115,25 +152,9 @@ func (d *Dialer) refreshCooldown() time.Duration {
 	return defaultMinRefreshInterval
 }
 
-func (d *Dialer) acquireDir(dir string) (*dirHandle, uint64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.dir != nil && d.dir.path == dir {
-		return d.dir.acquire(), d.gen
-	}
-	return nil, d.gen
-}
-
 // Close releases any cached directory FD held by the dialer.
 func (d *Dialer) Close() {
-	d.mu.Lock()
-	old := d.dir
-	d.dir = nil
-	d.gen++
-	d.mu.Unlock()
-	if old != nil {
-		old.release()
-	}
+	d.cache.close()
 }
 
 // DialContext connects to the Unix domain socket at path, refreshing
@@ -142,7 +163,7 @@ func (d *Dialer) DialContext(ctx context.Context, path string) (net.Conn, error)
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
 
-	h, gen := d.acquireDir(dir)
+	h, gen := d.cache.acquire(dir)
 	if h != nil {
 		if !fdDeleted(h.fd) {
 			c, err := d.dialUnix(ctx, h.socketPath(base))
@@ -192,13 +213,9 @@ func (d *Dialer) refresh(ctx context.Context, dir string, staleGen uint64) (*dir
 	d.refreshMu.Lock()
 	defer d.refreshMu.Unlock()
 
-	d.mu.Lock()
-	if d.gen != staleGen && d.dir != nil && d.dir.path == dir && !fdDeleted(d.dir.fd) {
-		h := d.dir.acquire()
-		d.mu.Unlock()
+	if h := d.cache.acquireIfNewer(dir, staleGen); h != nil {
 		return h, nil
 	}
-	d.mu.Unlock()
 
 	if !d.lastFail.IsZero() && d.currentTime().Sub(d.lastFail) < d.refreshCooldown() {
 		return nil, d.lastFailErr
@@ -213,23 +230,11 @@ func (d *Dialer) refresh(ctx context.Context, dir string, staleGen uint64) (*dir
 	d.lastFail = time.Time{}
 	d.lastFailErr = nil
 
-	h := newDirHandle(dir, fd, 2) // 1 for d.dir, 1 for caller.
-	d.mu.Lock()
-	old := d.dir
-	d.dir = h
-	d.gen++
-	d.mu.Unlock()
-	if old != nil {
-		old.release()
-	}
-
+	h := d.cache.replace(dir, fd)
 	slog.Info("refreshed socket directory", "dir", dir)
 	return h, nil
 }
 
-// dirOrphaned reports whether path leads to a deleted directory, or to
-// nothing in a Flatpak sandbox, where a directory made later doesn't
-// show up.
 func dirOrphaned(path string, sandboxed bool) bool {
 	if dirDeleted(path) {
 		return true
@@ -238,15 +243,12 @@ func dirOrphaned(path string, sandboxed bool) bool {
 	return sandboxed && errors.Is(err, fs.ErrNotExist)
 }
 
-// dirDeleted reports whether path still leads to a directory that has
-// been deleted. A directory that just doesn't exist doesn't count.
 func dirDeleted(path string) bool {
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
 	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Nlink == 0
 }
 
-// fdDeleted reports whether fd no longer refers to a live directory.
 func fdDeleted(fd int) bool {
 	var st unix.Stat_t
 	err := unix.Fstat(fd, &st)

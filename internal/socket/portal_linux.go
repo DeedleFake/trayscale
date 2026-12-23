@@ -14,14 +14,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type flatpakSpawnFlags uint32
+
 const (
 	socketHelperFlag = "--internal-send-socket-dir"
 	socketHelperFD   = 3
 
-	// Flags for org.freedesktop.portal.Flatpak.Spawn.
-	flatpakSpawnLatestVersion uint32 = 1 << 1
-	flatpakSpawnNoNetwork     uint32 = 1 << 3
-	flatpakSpawnWatchBus      uint32 = 1 << 4
+	flatpakSpawnLatestVersion flatpakSpawnFlags = 1 << 1
+	flatpakSpawnNoNetwork     flatpakSpawnFlags = 1 << 3
+	flatpakSpawnWatchBus      flatpakSpawnFlags = 1 << 4
 
 	defaultRefreshTimeout = 10 * time.Second
 
@@ -30,10 +31,7 @@ const (
 	flatpakPortalIface = "org.freedesktop.portal.Flatpak"
 )
 
-// errHelperEOF reports that the spawned Flatpak helper exited without
-// sending a status byte (for example, because the running app commit
-// was pruned after a flatpak update).
-var errHelperEOF = errors.New("socket helper exited without replying")
+var errHelperNoReply = errors.New("socket helper exited without replying")
 
 func spawnFlatpakSocketDirFD(ctx context.Context, dir string) (int, error) {
 	deadline, hasDeadline := ctx.Deadline()
@@ -53,50 +51,48 @@ func spawnFlatpakSocketDirFD(ctx context.Context, dir string) (int, error) {
 	return spawnFlatpakSocketDirFDWithBus(ctx, "", exe, dir)
 }
 
+func shouldRetryLatestFlatpakCommit(ctx context.Context, err error) bool {
+	var dbusErr dbus.Error
+	return ctx.Err() == nil && (errors.Is(err, errHelperNoReply) || errors.As(err, &dbusErr))
+}
+
 func spawnFlatpakSocketDirFDWithBus(ctx context.Context, busAddr, exe, dir string) (int, error) {
 	flags := flatpakSpawnNoNetwork | flatpakSpawnWatchBus
 	fd, err := spawnFlatpakSocketDirFDOnce(ctx, busAddr, exe, dir, flags)
 	if err == nil {
 		return fd, nil
 	}
-
-	var dbusErr dbus.Error
-	if ctx.Err() == nil && (errors.Is(err, errHelperEOF) || errors.As(err, &dbusErr)) {
+	if shouldRetryLatestFlatpakCommit(ctx, err) {
 		return spawnFlatpakSocketDirFDOnce(ctx, busAddr, exe, dir, flags|flatpakSpawnLatestVersion)
 	}
 	return -1, err
 }
 
-func spawnFlatpakSocketDirFDOnce(ctx context.Context, busAddr, exe, dir string, flags uint32) (int, error) {
-	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return -1, fmt.Errorf("socketpair: %w", err)
-	}
-	parentFD, childFD := pair[0], pair[1]
+func callPortalSpawn(ctx context.Context, conn *dbus.Conn, exe, dir string, childFD int, flags flatpakSpawnFlags) error {
+	defer unix.Close(childFD)
 
-	childClosed := false
-	closeChild := func() {
-		if !childClosed {
-			childClosed = true
-			_ = unix.Close(childFD)
-		}
-	}
-	defer closeChild()
+	cwd := []byte{0}
+	argv := [][]byte{cstr(exe), cstr(socketHelperFlag), cstr(dir)}
+	fds := map[uint32]dbus.UnixFD{socketHelperFD: dbus.UnixFD(childFD)}
+	envs := map[string]string{}
+	opts := map[string]dbus.Variant{}
 
-	parentFile := os.NewFile(uintptr(parentFD), "socketpair")
-	fc, err := net.FileConn(parentFile)
-	_ = parentFile.Close()
-	if err != nil {
-		return -1, fmt.Errorf("wrap socketpair: %w", err)
+	var pid uint32
+	call := conn.Object(flatpakPortalDest, flatpakPortalPath).CallWithContext(
+		ctx,
+		flatpakPortalIface+".Spawn",
+		0,
+		cwd, argv, fds, envs, uint32(flags), opts,
+	)
+	if err := call.Store(&pid); err != nil {
+		return fmt.Errorf("flatpak portal Spawn: %w", err)
 	}
-	defer fc.Close()
+	return nil
+}
 
-	uconn, ok := fc.(*net.UnixConn)
-	if !ok {
-		return -1, fmt.Errorf("socketpair returned %T, want *net.UnixConn", fc)
-	}
-
+func spawnFlatpakSocketDirFDOnce(ctx context.Context, busAddr, exe, dir string, flags flatpakSpawnFlags) (int, error) {
 	var conn *dbus.Conn
+	var err error
 	if busAddr == "" {
 		conn, err = dbus.ConnectSessionBus()
 	} else {
@@ -111,25 +107,28 @@ func spawnFlatpakSocketDirFDOnce(ctx context.Context, busAddr, exe, dir string, 
 		return -1, errors.New("session bus does not support Unix FD passing")
 	}
 
-	cwd := []byte{0}
-	argv := [][]byte{cstr(exe), cstr(socketHelperFlag), cstr(dir)}
-	fds := map[uint32]dbus.UnixFD{socketHelperFD: dbus.UnixFD(childFD)}
-	envs := map[string]string{}
-	opts := map[string]dbus.Variant{}
-
-	var pid uint32
-	call := conn.Object(flatpakPortalDest, flatpakPortalPath).CallWithContext(
-		ctx,
-		flatpakPortalIface+".Spawn",
-		0,
-		cwd, argv, fds, envs, flags, opts,
-	)
-	err = call.Store(&pid)
-	// Close the parent's copy of childFD immediately so ReadMsgUnix
-	// sees EOF right away if the helper exits without replying.
-	closeChild()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		return -1, fmt.Errorf("flatpak portal Spawn: %w", err)
+		return -1, fmt.Errorf("socketpair: %w", err)
+	}
+
+	parentFile := os.NewFile(uintptr(pair[0]), "socketpair")
+	fc, err := net.FileConn(parentFile)
+	_ = parentFile.Close()
+	if err != nil {
+		_ = unix.Close(pair[1])
+		return -1, fmt.Errorf("wrap socketpair: %w", err)
+	}
+	defer fc.Close()
+
+	uconn, ok := fc.(*net.UnixConn)
+	if !ok {
+		_ = unix.Close(pair[1])
+		return -1, fmt.Errorf("socketpair returned %T, want *net.UnixConn", fc)
+	}
+
+	if err := callPortalSpawn(ctx, conn, exe, dir, pair[1], flags); err != nil {
+		return -1, err
 	}
 
 	stop := context.AfterFunc(ctx, func() {
@@ -175,13 +174,13 @@ func recvDirFD(uconn *net.UnixConn) (int, error) {
 	if err != nil {
 		closeAll()
 		if errors.Is(err, io.EOF) {
-			return -1, errHelperEOF
+			return -1, errHelperNoReply
 		}
 		return -1, err
 	}
 	if n == 0 {
 		closeAll()
-		return -1, errHelperEOF
+		return -1, errHelperNoReply
 	}
 	if buf[0] != 0 {
 		closeAll()

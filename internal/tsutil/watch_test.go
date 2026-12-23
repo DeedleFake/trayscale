@@ -109,6 +109,10 @@ func TestBusPublishesLatestAfterStart(t *testing.T) {
 var fakeSocket string
 
 func TestMain(m *testing.M) {
+	if code, ok := MaybeRunSocketHelper(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+
 	// Set before any test starts a bus, as buses from earlier
 	// tests may still be dialing.
 	dir, err := os.MkdirTemp("", "trayscale-test")

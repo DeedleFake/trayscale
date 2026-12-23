@@ -88,7 +88,7 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | Model action | Code |
 |---|---|
 | `UserToggles` | The window's status switch (`setStatus` → `setRunning`) or the tray's `OnConnToggle` (`toggleConn` → `setRunning`). `setRunning` reads `Latest`. If that is `NeedsLogin`, it offers a confirmation and does not call `SetRunning`. The switch is turned back when it didn't try (`!sent`). |
-| `SetRunningFinishes` | `Bus.SetRunning` running `tailscale up` or `down`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `up` are overwritten in `pending`. |
+| `SetRunningFinishes` | `Bus.SetRunning` running `Start` or `Stop`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `Start` are overwritten in `pending`. |
 | `SetRunningQueuesResend` | After the hold is released, a failed call queues `resend` so `New` is passed the last published status again. |
 | `BusPublishes` | `Bus.publish`: it swaps `b.latest`, its `New` does `IdleAdd(a.update)`, and it fires `changePublished`. It waits while `SetRunning` holds publishing. Engine updates are not held. |
 | `BusResends` | The `resend` arm of `Run`: `New(latest)` again, without `changePublished`. |

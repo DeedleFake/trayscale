@@ -6,7 +6,7 @@ TLA_VERSION=1.7.4
 TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 PARTS=(cache refresh portal)
-KNOWN_FINDINGS=("NoFDLeak@cache:CloseBlocksReplace=TRUE")
+KNOWN_FINDINGS=()
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
@@ -50,12 +50,12 @@ flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
 flag CacheHoldsMuOnAcquire "$(all \
   "$(anchor $SOCK 'func \(c \*dirCache\) acquire\('"$FUNC_BODY"'c\.mu\.Lock\(\)\s*defer c\.mu\.Unlock\(\)')" \
   "$(anchor $SOCK 'func \(c \*dirCache\) acquireIfNewer\('"$FUNC_BODY"'c\.mu\.Lock\(\)\s*defer c\.mu\.Unlock\(\)')")"
-flag ReplaceTakesCallerRef "$(anchor $SOCK 'func \(c \*dirCache\) replace\('"$FUNC_BODY"'h := newDirHandle\(dir, fd\)\s*h\.refs\.Add\(1\)')"
+flag ReplaceTakesCallerRef "$(anchor $SOCK 'func \(c \*dirCache\) replace\('"$FUNC_BODY"'h := newDirHandle\(dir, fd\)'"$FUNC_BODY"'h\.refs\.Add\(1\)\s*old := c\.dir\s*c\.dir = h')"
 flag ReplaceReleasesOld "$(anchor $SOCK 'func \(c \*dirCache\) replace\('"$FUNC_BODY"'if old != nil \{\s*old\.release\(\)')"
 flag CloseReleasesCached "$(anchor $SOCK 'func \(c \*dirCache\) close\('"$FUNC_BODY"'if old != nil \{\s*old\.release\(\)')"
 flag CloseBlocksReplace "$(all \
   "$(anchor $SOCK 'func \(c \*dirCache\) close\('"$FUNC_BODY"'c\.closed = true')" \
-  "$(anchor $SOCK 'func \(c \*dirCache\) replace\('"$FUNC_BODY"'if c\.closed \{')")"
+  "$(anchor $SOCK 'func \(c \*dirCache\) replace\('"$FUNC_BODY"'if c\.closed \{\s*c\.mu\.Unlock\(\)\s*return h')")"
 flag DialReleasesHandles "$(all \
   "$(anchor $SOCK 'func \(d \*Dialer\) DialContext\('"$FUNC_BODY"'h\.release\(\)')" \
   "$(anchor $SOCK 'func \(d \*Dialer\) DialContext\('"$FUNC_BODY"'defer newH\.release\(\)')")"

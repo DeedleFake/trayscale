@@ -44,8 +44,8 @@ Output and counterexamples go to `.agents/skills/verify-socket/out/`.
 
 - `PASS` lists every property that held in every reachable state.
 - `FAIL <property>` means a new break; open the `.out` file to inspect the shortest counterexample trace.
-- `KNOWN FINDING still present` is expected for `NoFDLeak` below, paired with a passing control check (`CloseBlocksReplace=TRUE`).
-- `FIXED? <property>` means the finding now passes; confirm with a test, then remove it from `KNOWN_FINDINGS` and Findings below.
+- `KNOWN FINDING still present` means an entry listed in `KNOWN_FINDINGS` still fails as expected, paired with a passing control check.
+- `FIXED? <property>` means a listed finding now passes; confirm with a test, then remove it from `KNOWN_FINDINGS` and Findings below.
 - `TOOL ERROR` means TLC did not finish; read the `.out` file for the syntax or type error.
 
 Read every result with the `/statechart` skill to turn a violation into its shortest path in plain words or inspect the reachable state graph.
@@ -60,7 +60,7 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-soc
 | `ReplaceTakesCallerRef` | `dirCache.replace` creates `newDirHandle` (ref 1) and calls `h.refs.Add(1)` for the caller lease | `NoFDUseAfterClose` |
 | `ReplaceReleasesOld` | `dirCache.replace` calls `old.release()` when `old != nil` | `NoFDLeak` |
 | `CloseReleasesCached` | `dirCache.close` calls `old.release()` when `old != nil` | `NoFDLeak` |
-| `CloseBlocksReplace` | `dirCache.close` marks `c.closed = true` and `dirCache.replace` returns a caller-only handle without storing in `c.dir` once `c.closed` (FALSE on `bb28653`) | `NoFDLeak` |
+| `CloseBlocksReplace` | `dirCache.close` marks `c.closed = true` and `dirCache.replace` returns a caller-only handle without storing in `c.dir` once `c.closed` | `NoFDLeak` |
 | `DialReleasesHandles` | `DialContext` releases acquired handles and defers `newH.release()` | `NoFDLeak` |
 | `RefreshSerialized` | `Dialer.refresh` holds `d.refreshMu` | `SingleflightDedup` |
 | `RefreshReusesNewer` | `Dialer.refresh` returns `d.cache.acquireIfNewer(dir, staleGen)` when non-nil | `NoRedundantRefresh` |
@@ -92,22 +92,11 @@ The script prints `code facts` first, extracted by regexes in `scripts/check-soc
 
 ## Findings
 
-### `NoFDLeak` (`cache`, introduced in `175a391` / `bb28653`)
-
-`dirCache.replace` unconditionally caches a newly fetched directory FD into `c.dir` even when `Dialer.Close()` (`dirCache.close()`) already ran while `fetchDir` was in flight:
-
-1. `DialContext` calls `dirCache.acquire`, sees `c.dir == nil`, and enters `refresh` (`fetchDir`).
-2. `Dialer.Close()` calls `dirCache.close()`, clearing `c.dir` and incrementing `c.gen`.
-3. `fetchDir` returns a live directory FD and `dirCache.replace` stores it back into `c.dir` with `refs = 2` (cache + caller).
-4. `DialContext` releases its caller ref; the cache's ref stays at `1` in `c.dir` with `fdClosed = 0` after `Close()` already returned.
-
-**Harm:** A `Dialer` closed concurrently with an in-flight refresh (or dialed after `Close()`) leaks the directory FD until another `Close()` or `replace()` runs. (In production Trayscale uses one process-lifetime `Dialer` in `internal/tsutil/dial_linux.go`, so this only affects callers that call `Dialer.Close()`.)
-
-**Control:** `NoFDLeak` passes with `CloseBlocksReplace=TRUE`.
+None; all properties pass across cache, refresh, and portal.
 
 ## Coverage
 
-Sync commit: `bb28653`
+Sync commit: `c10d665`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below.
 

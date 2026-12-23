@@ -39,6 +39,8 @@ Each property is an invariant. `OfflineIdleAndCleared` is checked whenever the m
 | `SetRunningHoldReleases` | A `SetRunning` hold always releases, and after a failed call has settled the status switch matches the shown state. | The UI stays on a suppressed in-between status, or the switch stays flipped after a failed start or stop. |
 | `DaemonReconnectResyncs` | When tailscaled drops and comes back, `Bus` reconnects and `App.online` converges to the daemon's real state. | The window keeps showing "connected" after tailscaled is gone, or stays offline after it is back. |
 | `NoDeadlock` | A finished `SetRunning` call never leaves publishing held. | Status updates stop reaching the UI. |
+| `StartSettlesCleanly` | `tsutil.Start` never stalls after tailscaled settles and never returns early on initial `Stopped` before `Starting` (`StartStop.tla`). | Connecting hangs until timeout, or reports success before tailscaled actually started. |
+| `StartClosesWatcherOnReturn` | Every return path of `tsutil.Start` after opening the watcher closes it (`StartStop.tla`). | Leaked IPN bus stream and goroutine on failed or completed `Start` calls. |
 
 ## Read the result
 
@@ -70,6 +72,11 @@ The script prints `code facts` first. Each is a model constant read from the cod
 | `SelfChangeClearsPeers` | `IPNStatus.applySelfChange` clears `Peers` and `FileTargets` when `!sameSelfNode` (`AppBusLifecycle.tla`) | `WatchStateIdentityClearsPeers` |
 | `OnlineSubscribesFirst` | `Bus.Online` takes `b.signals()` before checking `b.latest.Load()` (`AppBusLifecycle.tla`) | `OnlineWaiterNeverMisses` |
 | `SetRunningChecksStopped` | `Bus.SetRunning` selects on `<-b.stopped` when acquiring and releasing holds (`AppBusLifecycle.tla`) | `SetRunningSerializedAndUnblocks` |
+| `StartSubscribesFirst` | `Start` calls `WatchIPNBus(watchCtx, ipn.NotifyInitialState)` before `EditPrefs` (`StartStop.tla`) | `StartSettlesCleanly` |
+| `StartClosesWatcher` | `Start` calls `defer watcher.Close()` right after opening the watcher (`StartStop.tla`) | `StartClosesWatcherOnReturn` |
+| `StartHandlesErrMessage` | `Start` returns an error when `n.ErrMessage != nil && *n.ErrMessage != ""` (`StartStop.tla`) | `StartSettlesCleanly` |
+| `StartHandlesTerminalStates` | `Start` returns `nil` on `ipn.Running`, `ipn.NeedsLogin`, and `ipn.NeedsMachineAuth` (`StartStop.tla`) | `StartSettlesCleanly` |
+| `StartTracksStartingBeforeStopped` | `Start` sets `sawStarting = true` on `ipn.Starting` and returns `nil` on `ipn.Stopped` only when `sawStarting` (`StartStop.tla`) | `StartSettlesCleanly` |
 
 A regex checks the shape of one guard. It does not see a new code path that changes what the guard means. Model such a path as a new action before trusting a pass.
 
@@ -83,12 +90,12 @@ When a check fails, compare the facts with a run on `master`:
 
 ## Where the model comes from
 
-Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`. Each `gutil.IdleAdd` callback is one step, and they run in the order they were added, so the model keeps them in one queue, `mainQ`. Comments in the model give the file and line of each step: `bus`, `app`, `win`, `off`, `tray`, `poll`, `tc`, `files`, and `gutil` are `internal/tsutil/bus.go`, `internal/ui/app.go`, `mainwindow.go`, `offlinepage.go`, `internal/tray/tray.go`, `internal/tsutil/poller.go`, `client.go`, `files.go`, and `internal/gutil/data.go`. `ll` and `lapi` are tailscale.com's `ipn/ipnlocal/local.go` and `client/local/local.go` at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
+Each LocalAPI call is one step, because tailscaled serves it under `b.mu`. Each `gutil.IdleAdd` callback is one step, and they run in the order they were added, so the model keeps them in one queue, `mainQ`. Comments in the model give the file and line of each step: `bus`, `app`, `win`, `off`, `tray`, `poll`, `tc`, `files`, and `gutil` are `internal/tsutil/bus.go`, `internal/ui/app.go`, `mainwindow.go`, `offlinepage.go`, `internal/tray/tray.go`, `internal/tsutil/poller.go`, `client.go`, `files.go`, and `internal/gutil/data.go`. `ll` and `lapi` are tailscale.com's `ipn/ipnlocal/local.go` and `client/local/local.go` at `MODELED_TAILSCALE` (find the module with `go list -m -f '{{.Dir}}' tailscale.com`).
 
 | Model action | Code |
 |---|---|
 | `UserToggles` | The window's status switch (`setStatus` → `setRunning`) or the tray's `OnConnToggle` (`toggleConn` → `setRunning`). `setRunning` reads `Latest`. If that is `NeedsLogin`, it offers a confirmation and does not call `SetRunning`. The switch is turned back when it didn't try (`!sent`). |
-| `SetRunningFinishes` | `Bus.SetRunning` running `tailscale up` or `down`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `up` are overwritten in `pending`. |
+| `SetRunningFinishes` | `Bus.SetRunning` running `Start` or `Stop`, then the unbuffered `holds <- -1`, which `Run` applies before a resend is queued. A successful call settles on `Running` or `Stopped`; `Starting` notifies during `Start` are overwritten in `pending`. |
 | `SetRunningQueuesResend` | After the hold is released, a failed call queues `resend` so `New` is passed the last published status again. |
 | `BusPublishes` | `Bus.publish`: it swaps `b.latest`, its `New` does `IdleAdd(a.update)`, and it fires `changePublished`. It waits while `SetRunning` holds publishing. Engine updates are not held. |
 | `BusResends` | The `resend` arm of `Run`: `New(latest)` again, without `changePublished`. |
@@ -104,16 +111,17 @@ Each LocalAPI or CLI call is one step, because tailscaled serves it under `b.mu`
 | `EngineArrives` | `NewEngine` → `IdleAdd`, not held. |
 | `FilesChecksOnline`, `FilesPushes` | `filesRun.run` (`files.go:198-215`): checks `online()`/`drain()` on its own goroutine, then calls `r.push()` → `IdleAdd` with no lock against `Bus.publish`. |
 | `AppBusLifecycle.tla` (`app` / `bus`) | Companion model covering `App.spinnum` + `onAppActivate`/`CloseRequest`, `operatorCheck`, `hideWindow`, `applySelfChange`, `Bus.Online`, and concurrent `SetRunning` against `b.stopped`. |
+| `StartStop.tla` (`start`) | Companion model covering `tsutil.Start`'s subscribe-first `WatchIPNBus(NotifyInitialState)`, `EditPrefs(WantRunning: true)`, `ErrMessage`, terminal states, and `Starting` → `Stopped` transitions. Socket dial recovery under `localClient.Dial` (`internal/tsutil/dial_linux.go`) is modeled in `verify-socket`. |
 
-The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning` (with `MaxToggles = 1, MaxLogins = 1, MaxFiles = 1` for the `OfflineIdleAndCleared` pass to keep runtime around 30 seconds). A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight CLI call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race.
+The check uses `MaxToggles = 2`, `MaxLogins = 2`, `MaxDrops = 1`, `MaxEngine = 1`, `MaxFiles = 1`, and `MaxRemovals = 1`, and at most one failed `SetRunning` (with `MaxToggles = 1, MaxLogins = 1, MaxFiles = 1` for the `OfflineIdleAndCleared` pass to keep runtime around 30 seconds). A drop or a node removal is modeled only while `SetRunning` and `login` are idle, so the reconnect invariant is checked without mixing it into an in-flight `Start`/`Stop` call. `login` requires a live bus; if tailscaled is already down, `StartLogin` fails at the LocalAPI and is not the `BrowseToURL` race. `StartStop.tla` checks one `Start` call over all initial states `Stopped`, `Running`, `NeedsLogin`, and `NeedsMachineAuth` and all five outcomes (`Running`, `NeedsLogin`, `NeedsMachineAuth`, `StartingStopped`, `Err`).
 
 ## Findings
 
-None; all properties in `Connection.tla` and `AppBusLifecycle.tla` pass.
+None; all properties in `Connection.tla`, `AppBusLifecycle.tla`, and `StartStop.tla` pass.
 
 ## Coverage
 
-Sync commit: `5f34a54`
+Sync commit: `bb28653`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 

@@ -14,7 +14,6 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
-	"tailscale.com/cmd/tailscale/cli"
 	"tailscale.com/feature/taildrop"
 	"tailscale.com/ipn"
 	"tailscale.com/net/netcheck"
@@ -49,12 +48,55 @@ func Prefs(ctx context.Context) (*ipn.Prefs, error) {
 
 // Start connects the local peer to the Tailscale network.
 func Start(ctx context.Context) error {
-	return cli.RunWithContext(ctx, []string{"up"})
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	watcher, err := localClient.WatchIPNBus(watchCtx, ipn.NotifyInitialState)
+	if err != nil {
+		return err
+	}
+	defer watcher.Close()
+
+	_, err = localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+		WantRunning:    true,
+		WantRunningSet: true,
+	})
+	if err != nil {
+		return err
+	}
+
+	var sawStarting bool
+	for {
+		n, err := watcher.Next()
+		if err != nil {
+			return err
+		}
+		if n.ErrMessage != nil && *n.ErrMessage != "" {
+			return errors.New(*n.ErrMessage)
+		}
+		if n.State == nil {
+			continue
+		}
+		switch *n.State {
+		case ipn.Running, ipn.NeedsLogin, ipn.NeedsMachineAuth:
+			return nil
+		case ipn.Starting:
+			sawStarting = true
+		case ipn.Stopped:
+			if sawStarting {
+				return nil
+			}
+		}
+	}
 }
 
 // Stop disconnects the local peer from the Tailscale network.
 func Stop(ctx context.Context) error {
-	return cli.RunWithContext(ctx, []string{"down"})
+	_, err := localClient.EditPrefs(ctx, &ipn.MaskedPrefs{
+		WantRunning:    false,
+		WantRunningSet: true,
+	})
+	return err
 }
 
 // ConcreteExitNode is a validated non-empty, non-automatic exit node ID.

@@ -251,7 +251,7 @@ UserToggles ==
                          appState, needsAuthUI, prompt, loginPc, nextReady,
                          awaitingURL, sawURL, opened, downNoted>>
 
-\* The CLI call, bus:315-326 / tc:50-57, then the unbuffered holds <- -1
+\* Start/Stop, bus:315-326 / tc:50-100, then the unbuffered holds <- -1
 \* (bus:301-304), which Run applies before SetRunning queues a resend.
 SetRunningFinishes ==
   /\ runPc = "held"

@@ -10,6 +10,7 @@ import (
 
 	"deedles.dev/trayscale"
 	"deedles.dev/trayscale/internal/locale"
+	"deedles.dev/trayscale/internal/socket"
 	"deedles.dev/trayscale/internal/ui"
 )
 
@@ -43,6 +44,10 @@ func profile() func() {
 }
 
 func main() {
+	if code, ok := socket.MaybeRunHelper(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+
 	defer profile()()
 
 	locale.SanitizeEnvironment()

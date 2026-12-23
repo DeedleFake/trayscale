@@ -21,6 +21,7 @@ AUX_APP_FINDINGS=()
 PROPERTIES=(OfflineIdleAndCleared NeedsAuthPromptsLogin LoginSeesBrowseURL SetRunningHoldReleases DaemonReconnectResyncs NoDeadlock)
 AUX_APP_PROPS=(OperatorCheckedOnce SpinCountsWork SpinnerShownOnOpen HideWindowOnlyFirstActivate)
 AUX_BUS_PROPS=(WatchStateIdentityClearsPeers OnlineWaiterNeverMisses SetRunningSerializedAndUnblocks)
+START_PROPS=(StartSettlesCleanly StartClosesWatcherOnReturn)
 
 ONLY=
 if [[ ${1:-} == --only ]]; then
@@ -69,11 +70,14 @@ BUS=internal/tsutil/bus.go
 WIN=internal/ui/mainwindow.go
 POLL=internal/tsutil/poller.go
 FILES=internal/tsutil/files.go
+CLIENT=internal/tsutil/client.go
 FUNC_BODY='(?:(?!\n\}\n).)*?'
 FLAG_NAMES=()
 AUX_FLAG_NAMES=()
+START_FLAG_NAMES=()
 flag() { FLAG_NAMES+=("$1"); printf -v "FLAG_$1" %s "$2"; }
 aux_flag() { AUX_FLAG_NAMES+=("$1"); printf -v "AUX_$1" %s "$2"; }
+start_flag() { START_FLAG_NAMES+=("$1"); printf -v "START_$1" %s "$2"; }
 
 flag OfflineClearsEngine "$(anchor $APP 'a\.waiting = nil\s*a\.engine = nil')"
 flag OfflineClearsWaiting "$(anchor $APP 'if !online(?:\s*\|\|\s*identityChanged)? \{\s*\/\/[^\n]*\n\s*a\.waiting = nil')"
@@ -121,6 +125,13 @@ aux_flag SetRunningChecksStopped "$(all \
   "$(anchor $BUS 'func \(b \*Bus\) SetRunning\('"$FUNC_BODY"'case <-b\.stopped:\s*return context\.Canceled')" \
   "$(anchor $BUS 'case <-b\.stopped:\s*case b\.holds <- -1:')")"
 
+# Companion StartStop.tla code facts
+start_flag StartSubscribesFirst "$(anchor $CLIENT 'func Start\('"$FUNC_BODY"'localClient\.WatchIPNBus\(watchCtx, ipn\.NotifyInitialState\)'"$FUNC_BODY"'localClient\.EditPrefs\(')"
+start_flag StartClosesWatcher "$(anchor $CLIENT 'func Start\('"$FUNC_BODY"'watcher, err := localClient\.WatchIPNBus\(.*?\)\s*if err != nil \{.*?\}\s*defer watcher\.Close\(\)')"
+start_flag StartHandlesErrMessage "$(anchor $CLIENT 'func Start\('"$FUNC_BODY"'if n\.ErrMessage != nil && \*n\.ErrMessage != "" \{\s*return errors\.New\(\*n\.ErrMessage\)')"
+start_flag StartHandlesTerminalStates "$(anchor $CLIENT 'func Start\('"$FUNC_BODY"'case ipn\.Running, ipn\.NeedsLogin, ipn\.NeedsMachineAuth:\s*return nil')"
+start_flag StartTracksStartingBeforeStopped "$(anchor $CLIENT 'func Start\('"$FUNC_BODY"'case ipn\.Starting:\s*sawStarting = true\s*case ipn\.Stopped:\s*if sawStarting \{\s*return nil')"
+
 echo "code facts (model constants):"
 for k in "${FLAG_NAMES[@]}"; do
   v="FLAG_$k"; printf '  %-28s %s\n' "$k" "${!v}"
@@ -128,9 +139,12 @@ done
 for k in "${AUX_FLAG_NAMES[@]}"; do
   v="AUX_$k"; printf '  %-28s %s\n' "$k" "${!v}"
 done
+for k in "${START_FLAG_NAMES[@]}"; do
+  v="START_$k"; printf '  %-34s %s\n' "$k" "${!v}"
+done
 
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$SKILL_DIR/model/Connection.tla" "$SKILL_DIR/model/AppBusLifecycle.tla" "$OUT/"
+cp "$SKILL_DIR/model/Connection.tla" "$SKILL_DIR/model/AppBusLifecycle.tla" "$SKILL_DIR/model/StartStop.tla" "$OUT/"
 
 # write_cfg NAME OVERRIDES INVARIANTS...
 write_cfg() {
@@ -202,8 +216,32 @@ run_tla() {
   fi
 }
 
+write_start_cfg() {
+  local name=$1 overrides=$2; shift 2
+  {
+    echo "SPECIFICATION Spec"
+    echo "CONSTANTS"
+    declare -A ov=()
+    if [[ -n $overrides ]]; then
+      local pair
+      IFS=',' read -ra pairs <<<"$overrides"
+      for pair in "${pairs[@]}"; do
+        ov[${pair%%=*}]=${pair#*=}
+      done
+    fi
+    local k v
+    for k in "${START_FLAG_NAMES[@]}"; do
+      v="START_$k"
+      echo "  $k = ${ov[$k]:-${!v}}"
+    done
+    echo "CHECK_DEADLOCK FALSE"
+    echo "INVARIANT TypeOK $*"
+  } >"$OUT/$name.cfg"
+}
+
 run() { local name=$1; shift; write_cfg "$name" "$@"; run_tla Connection.tla "$name"; }
 run_aux() { local name=$1; shift; write_aux_cfg "$name" "$@"; run_tla AppBusLifecycle.tla "$name"; }
+run_start() { local name=$1; shift; write_start_cfg "$name" "$@"; run_tla StartStop.tla "$name"; }
 
 if [[ -n $ONLY ]]; then KNOWN_FINDINGS=(); AUX_APP_FINDINGS=(); fi
 is_known() {
@@ -298,6 +336,17 @@ if [[ -z $ONLY ]] || contains "$ONLY" "${AUX_BUS_PROPS[@]}"; then
     none) echo "PASS  [bus] ${bus_exp[*]}" ;;
     tool-error) echo "TOOL ERROR, see $OUT/aux-bus.out"; status=2 ;;
     *) echo "FAIL  [bus] $result (counterexample: $OUT/aux-bus.out)"; [[ $status == 0 ]] && status=1 ;;
+  esac
+fi
+
+if [[ -z $ONLY ]] || contains "$ONLY" "${START_PROPS[@]}"; then
+  start_exp=("${START_PROPS[@]}")
+  [[ -n $ONLY ]] && start_exp=("$ONLY")
+  result=$(run_start start-stop "" "${start_exp[@]}")
+  case $result in
+    none) echo "PASS  [start] ${start_exp[*]}" ;;
+    tool-error) echo "TOOL ERROR, see $OUT/start-stop.out"; status=2 ;;
+    *) echo "FAIL  [start] $result (counterexample: $OUT/start-stop.out)"; [[ $status == 0 ]] && status=1 ;;
   esac
 fi
 

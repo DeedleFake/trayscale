@@ -126,6 +126,9 @@ msgstr "No se pudo iniciar el inicio de sesión"
 msgid "Failed to toggle exit node"
 msgstr "No se pudo alternar el nodo de salida"
 
+msgid "File saved. It will leave the incoming files the next time its account is active"
+msgstr "Archivo guardado. Dejará de aparecer en los archivos entrantes la próxima vez que esa cuenta esté activa"
+
 msgid "Files"
 msgstr "Archivos"
 
@@ -200,6 +203,12 @@ msgstr "No conectado"
 
 msgid "Not connected"
 msgstr "No conectado"
+
+msgid "Not deleted because the account changed"
+msgstr "No se eliminó porque la cuenta cambió"
+
+msgid "Not saved because the account changed"
+msgstr "No se guardó porque la cuenta cambió"
 
 msgid "Offline"
 msgstr "Desconectado"

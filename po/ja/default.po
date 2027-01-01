@@ -126,6 +126,9 @@ msgstr "ログインの開始に失敗しました"
 msgid "Failed to toggle exit node"
 msgstr "出口ノードの切り替えに失敗しました"
 
+msgid "File saved. It will leave the incoming files the next time its account is active"
+msgstr "ファイルを保存しました。そのアカウントが次にアクティブになったときに、受信ファイルから外れます"
+
 msgid "Files"
 msgstr "ファイル"
 
@@ -200,6 +203,12 @@ msgstr "未接続"
 
 msgid "Not connected"
 msgstr "未接続"
+
+msgid "Not deleted because the account changed"
+msgstr "アカウントが変わったため削除されませんでした"
+
+msgid "Not saved because the account changed"
+msgstr "アカウントが変わったため保存されませんでした"
 
 msgid "Offline"
 msgstr "オフライン"
